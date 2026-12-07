@@ -81,9 +81,11 @@ li.bill .day small { font-size: 9px; font-weight: 600; text-transform: uppercase
 li.bill .nm { flex: 1; display: flex; flex-direction: column; font-weight: 600; min-width: 0; }
 li.bill .nm em { font-style: normal; font-size: 12px; font-weight: 700; margin-top: 2px; }
 li.bill b { font-weight: 700; white-space: nowrap; }
-li.bill .end { color: var(--mute); opacity: .75; font-size: 12px; font-weight: 500; white-space: nowrap; margin-right: 4px; }
+ul.bills li.bill:not(.static) > b, ul.bills li.bill:has(.end) > b { min-width: 96px; text-align: right; }
+@media (max-width: 480px) { ul.bills li.bill:not(.static) > b, ul.bills li.bill:has(.end) > b { min-width: 84px; } }
+li.bill .end { color: var(--mute); opacity: .75; font-size: 12px; font-weight: 500; white-space: nowrap; width: 128px; flex: none; text-align: left; }
 li.bill .nm { overflow-wrap: anywhere; }
-@media (max-width: 480px) { li.bill .end { white-space: normal; width: 64px; flex: none; text-align: right; font-size: 11px; line-height: 1.2; margin-right: 2px; } }
+@media (max-width: 480px) { li.bill .end { white-space: normal; width: 64px; flex: none; text-align: left; font-size: 11px; line-height: 1.2; margin-right: 2px; } }
 li.bill .chev { color: var(--mute); display: grid; opacity: .6; } li.bill .chev svg { width: 16px; height: 16px; }
 li.bill.today .day { background: var(--red); color: #fff; } li.bill.today em { color: var(--red); }
 li.bill.soon .day { background: var(--amber-bg); color: var(--amber); } li.bill.soon em { color: var(--amber); }

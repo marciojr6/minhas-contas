@@ -311,6 +311,9 @@ function endMonths(): Map<string, string> {
         r.amounts.forEach((v, m) => {
           if (v !== null && v !== 0) ends.set(kind + r.name.trim().toLowerCase(), `${String(m + 1).padStart(2, '0')}/${y.year}`);
         });
+  // Conta que vai até o último mês da planilha é recorrente: não mostra "Finaliza em".
+  const lastYear = sorted.length ? sorted[sorted.length - 1].year : 0;
+  for (const [k, v] of ends) if (v === `12/${lastYear}`) ends.delete(k);
   return ends;
 }
 const endTag = (e?: string) => (e ? `<span class="end">Finaliza em ${e}</span>` : '');
