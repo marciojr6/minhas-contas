@@ -1,5 +1,7 @@
 # Minhas Contas
 
+**Endereço do app:** https://marciojr6.github.io/minhas-contas/
+
 App web instalável (PC e Android) que usa a sua planilha **CONTAS.xlsx do OneDrive como banco de dados**.
 Tudo o que você muda no app vai direto para a planilha, e o que você muda no Excel aparece no app (botão ⟳).
 
