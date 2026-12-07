@@ -1,0 +1,18 @@
+import { Grid } from './grid';
+
+/** Operações mínimas que o app faz na planilha. Nenhuma delas apaga linhas ou abas. */
+export interface Backend {
+  kind: 'demo' | 'graph';
+  fileName: string;
+  listSheets(): Promise<string[]>;
+  loadSheet(name: string): Promise<Grid>;
+  setValue(sheet: string, address: string, value: number | string, numberFormat?: string): Promise<void>;
+  setFormula(sheet: string, address: string, formula: string): Promise<void>;
+  clearContents(sheet: string, address: string): Promise<void>;
+  /** color null = sem preenchimento */
+  setFill(sheet: string, address: string, color: string | null): Promise<void>;
+  /** Insere uma linha inteira (empurra as de baixo). */
+  insertRow(sheet: string, row: number): Promise<void>;
+  /** Cria uma cópia de segurança do arquivo inteiro. Retorna o nome da cópia. */
+  backup(): Promise<string>;
+}

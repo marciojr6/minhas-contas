@@ -1,0 +1,126 @@
+// Planilha de DEMONSTRAÇÃO em memória, com dados fictícios e o mesmo layout da CONTAS.xlsx.
+// Serve para testar o app sem encostar na planilha real.
+import { Backend } from './backend';
+import { Grid, Cell, colLetter, colNumber, parseAddress } from './grid';
+
+const FMT = '_-"R$"* #,##0.00_-';
+
+interface Sheet { values: Cell[][]; formulas: Cell[][]; formats: Cell[][] } // 1-based via offset 0 = linha 1
+
+function blank(rows: number, cols: number): Sheet {
+  const mk = () => Array.from({ length: rows }, () => Array<Cell>(cols).fill(''));
+  return { values: mk(), formulas: mk(), formats: mk() };
+}
+
+function yearSheet(year: number): Sheet {
+  const s = blank(34, 15);
+  const set = (r: number, c: number, v: Cell, f: Cell = v) => { s.values[r - 1][c - 1] = v; s.formulas[r - 1][c - 1] = f; if (typeof v === 'number') s.formats[r - 1][c - 1] = FMT; };
+  for (let m = 1; m <= 12; m++) set(2, 3 + m, String(m).padStart(2, '0'));
+  const off = year - 2027;
+  const contas: [number, string, number, number, number][] = [
+    // dia, nome, valor, mês inicial (1-12, no 1º ano), nº de meses a partir de jan/2027
+    [5, 'Cartão Azul', 312.4, 1, 10],
+    [8, 'Celular', 59.9, 1, 48],
+    [10, 'Internet', 99.9, 1, 48],
+    [15, 'Consórcio', 420.0, 1, 48],
+    [20, 'Seguro', 18.5, 1, 48],
+    [25, 'Financ. Moto', 610.0, 1, 20],
+  ];
+  contas.forEach(([dia, nome, valor, , meses], i) => {
+    const r = 3 + i;
+    set(r, 2, dia); set(r, 3, nome);
+    for (let m = 1; m <= 12; m++) {
+      const idx = off * 12 + m;
+      if (idx <= meses) set(r, 3 + m, valor);
+    }
+  });
+  // linha 9 em branco; 10 = TOTAL
+  for (let m = 1; m <= 12; m++) {
+    const c = colLetter(3 + m);
+    set(10, 3 + m, 0, `=SUM(${c}3:${c}8)`);
+    set(12, 3 + m, 210.35); // consignado II
+    if (off === 0 && m <= 6) set(13, 3 + m, 95.2); // consignado III termina em junho
+    set(15, 3 + m, 2600 + (off === 0 && m > 6 ? 95.2 : off > 0 ? 95.2 : 0)); // salário líquido
+    set(16, 3 + m, 700); // adiantamento
+    set(18, 3 + m, 0, `=${c}15+${c}16`);
+    set(20, 3 + m, 0, `=${c}18-${c}10`);
+  }
+  set(12, 3, 'II'); set(13, 3, 'III');
+  return s;
+}
+
+function otherSheets(): Record<string, Sheet> {
+  const vv = blank(8, 8);
+  const t = (s: Sheet, r: number, c: number, v: Cell) => { s.values[r - 1][c - 1] = v; s.formulas[r - 1][c - 1] = v; };
+  t(vv, 2, 2, 2024); t(vv, 2, 3, 5000);
+  t(vv, 3, 2, 2025); t(vv, 3, 3, 7000);
+  t(vv, 4, 2, 'Total'); t(vv, 4, 3, 12000);
+  t(vv, 2, 5, 'Data'); t(vv, 2, 6, 'Valor'); t(vv, 2, 8, 'Saldo Restante'); t(vv, 3, 8, 12000);
+  const tot = blank(3, 6);
+  t(tot, 2, 2, 'Sai'); t(tot, 2, 4, 'Entra'); t(tot, 2, 6, 'Saldo');
+  t(tot, 3, 2, 45000); t(tot, 3, 4, 70000); t(tot, 3, 6, 25000);
+  return { VV: vv, Total: tot };
+}
+
+// avaliador mínimo de fórmulas (SUM e + -) só para a demonstração
+function evaluate(s: Sheet, f: string): number {
+  const get = (c: string, r: string) => Number(s.values[Number(r) - 1]?.[colNumber(c) - 1]) || 0;
+  let e = f.slice(1).replace(/SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/g, (_, c1, r1, c2, r2) => {
+    let t = 0;
+    for (let r = Number(r1); r <= Number(r2); r++) for (let c = colNumber(c1); c <= colNumber(c2); c++) t += Number(s.values[r - 1]?.[c - 1]) || 0;
+    return String(t);
+  });
+  e = e.replace(/([A-Z]+)(\d+)/g, (_, c, r) => String(get(c, r)));
+  if (!/^[\d.+\-*/() ]+$/.test(e)) return 0;
+  return Math.round(Function(`return (${e})`)() * 100) / 100;
+}
+
+function recalc(s: Sheet) {
+  for (let pass = 0; pass < 3; pass++)
+    s.formulas.forEach((row, r) => row.forEach((f, c) => {
+      if (typeof f === 'string' && f.startsWith('=')) s.values[r][c] = evaluate(s, f);
+    }));
+}
+
+export function demoBackend(): Backend {
+  const sheets: Record<string, Sheet> = { '2027': yearSheet(2027), '2028': yearSheet(2028), ...otherSheets() };
+  Object.values(sheets).forEach(recalc);
+  const at = (sheet: string, a: string) => {
+    const { row, col } = parseAddress(a);
+    const s = sheets[sheet];
+    while (s.values.length < row) { s.values.push([]); s.formulas.push([]); s.formats.push([]); }
+    return { s, r: row - 1, c: col - 1 };
+  };
+  const delay = () => new Promise((ok) => setTimeout(ok, 120));
+  return {
+    kind: 'demo',
+    fileName: 'DEMONSTRAÇÃO (dados fictícios)',
+    async listSheets() { return Object.keys(sheets); },
+    async loadSheet(name) {
+      await delay();
+      const s = sheets[name];
+      const clone = (m: Cell[][]) => m.map((r) => [...r]);
+      return { name, r0: 1, c0: 1, values: clone(s.values), formulas: clone(s.formulas), formats: clone(s.formats) } as Grid;
+    },
+    async setValue(sheet, a, v, f) {
+      const { s, r, c } = at(sheet, a);
+      s.values[r][c] = v; s.formulas[r][c] = v; if (f) s.formats[r][c] = f;
+      recalc(s);
+    },
+    async setFormula(sheet, a, f) { const { s, r, c } = at(sheet, a); s.formulas[r][c] = f; recalc(s); },
+    async clearContents(sheet, a) { const { s, r, c } = at(sheet, a); s.values[r][c] = ''; s.formulas[r][c] = ''; recalc(s); },
+    async setFill() { /* a demonstração não guarda cores */ },
+    async insertRow(sheet, row) {
+      const s = sheets[sheet];
+      const w = Math.max(...s.values.map((r) => r.length));
+      s.values.splice(row - 1, 0, Array(w).fill(''));
+      s.formulas.splice(row - 1, 0, Array(w).fill(''));
+      s.formats.splice(row - 1, 0, Array(w).fill(''));
+      // como o Excel: referências a linhas >= row descem uma linha
+      s.formulas = s.formulas.map((r) => r.map((f) => typeof f === 'string' && f.startsWith('=')
+        ? f.replace(/([A-Z]+)(\d+)/g, (_, c, n) => `${c}${Number(n) >= row ? Number(n) + 1 : n}`) : f));
+      recalc(s);
+    },
+    async backup() { return '(demonstração — sem backup)'; },
+  };
+}
