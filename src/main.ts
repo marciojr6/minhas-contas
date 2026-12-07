@@ -301,6 +301,20 @@ function dueInfo(day: number | null): { cls: string; txt: string } {
   return { cls: week.trim(), txt: '' };
 }
 
+/** Último mês (mm/aaaa) em que cada conta/consignado tem valor, olhando todas as abas de ano. */
+function endMonths(): Map<string, string> {
+  const ends = new Map<string, string>();
+  const sorted = [...years.values()].sort((a, b) => a.year - b.year);
+  for (const y of sorted)
+    for (const [kind, rows] of [['a', y.accounts], ['c', y.consig]] as const)
+      for (const r of rows)
+        r.amounts.forEach((v, m) => {
+          if (v !== null && v !== 0) ends.set(kind + r.name.trim().toLowerCase(), `${String(m + 1).padStart(2, '0')}/${y.year}`);
+        });
+  return ends;
+}
+const endTag = (e?: string) => (e ? `<span class="end">Finaliza em ${e}</span>` : '');
+
 function monthView(ys: YearSheet | undefined): string {
   if (!ys) return `<p class="empty">Nenhuma aba de ano encontrada nesta planilha.</p>`;
   const m = cur.m;
@@ -314,6 +328,7 @@ function monthView(ys: YearSheet | undefined): string {
   const sem = ys.accounts.filter((a) => a.amounts[m] === null);
   const neg = (s.saldo ?? 0) < 0;
   const inc = incomes(ys, m);
+  const ends = endMonths();
   const aReceber = inc.filter((i) => !i.done), recebidos = inc.filter((i) => i.done);
   const incRow = (i: Income, cls = '') => `<li class="bill in ${cls}" data-inc="${i.key}">
       <span class="day">${i.day ? `<small>dia</small>${i.day}` : ICON.in}</span>
@@ -324,7 +339,7 @@ function monthView(ys: YearSheet | undefined): string {
     return `<li class="bill ${cls} ${d.cls}" data-row="${a.row}">
       <span class="day"><small>dia</small>${a.day ?? '–'}</span>
       <span class="nm">${esc(a.name)}${d.txt && !cls ? `<em>${d.txt}</em>` : ''}</span>
-      <b>${money(a.amounts[m])}</b><i class="chev">${ICON.chev}</i></li>`;
+      ${cls ? '' : endTag(ends.get('a' + a.name.trim().toLowerCase()))}<b>${money(a.amounts[m])}</b><i class="chev">${ICON.chev}</i></li>`;
   };
   return `${monthNav()}
   <section class="hero ${neg ? 'neg' : 'pos'}">
@@ -339,7 +354,7 @@ function monthView(ys: YearSheet | undefined): string {
   <div class="sec-h"><h3>A receber</h3><span class="pos">${aReceber.length ? money(aReceber.reduce((t, i) => t + i.value, 0)) : ''}</span></div>
   <ul class="bills">${aReceber.map((i) => incRow(i)).join('') || `<li class="done">${ICON.check}<span>Tudo recebido neste mês</span></li>`}</ul>
   ${ys.consig.length ? `<details class="fold"><summary><span>Consignados</span><b>${money(s.consignados)}</b></summary>
-    <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span><b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
+    <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span>${endTag(ends.get('c' + c.name.trim().toLowerCase()))}<b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
   ${recebidos.length ? `<details class="fold"><summary><span>Recebidos (${recebidos.length})</span><b>${money(recebidos.reduce((t, i) => t + i.value, 0))}</b></summary>
     <ul class="bills small">${recebidos.map((i) => incRow(i, 'paid')).join('')}</ul></details>` : ''}
   ${pagas.length ? `<details class="fold"><summary><span>Pagas (${pagas.length})</span><b>${money(pago)}</b></summary>
