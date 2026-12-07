@@ -292,11 +292,13 @@ function dueInfo(day: number | null): { cls: string; txt: string } {
   const lastDay = new Date(cur.year, cur.m + 1, 0).getDate();
   const due = new Date(cur.year, cur.m, Math.min(day, lastDay));
   const diff = Math.round((due.getTime() - today.getTime()) / 86400000);
-  if (diff < 0) return { cls: 'past', txt: '' };
-  if (diff === 0) return { cls: 'today', txt: 'vence hoje' };
-  if (diff === 1) return { cls: 'soon', txt: 'vence amanhã' };
-  if (diff <= 7) return { cls: 'soon', txt: `em ${diff} dias` };
-  return { cls: '', txt: '' };
+  if (diff < 0) return { cls: 'past', txt: 'vencida' };
+  // semana vigente: de domingo a sábado
+  const week = diff <= 6 - today.getDay() ? ' week' : '';
+  if (diff === 0) return { cls: 'today' + week, txt: 'vence hoje' };
+  if (diff === 1) return { cls: 'soon' + week, txt: 'vence amanhã' };
+  if (diff <= 7) return { cls: 'soon' + week, txt: `em ${diff} dias` };
+  return { cls: week.trim(), txt: '' };
 }
 
 function monthView(ys: YearSheet | undefined): string {
@@ -321,7 +323,7 @@ function monthView(ys: YearSheet | undefined): string {
     const d = dueInfo(a.day);
     return `<li class="bill ${cls} ${d.cls}" data-row="${a.row}">
       <span class="day"><small>dia</small>${a.day ?? '–'}</span>
-      <span class="nm">${esc(a.name)}${d.txt ? `<em>${d.txt}</em>` : ''}</span>
+      <span class="nm">${esc(a.name)}${d.txt && !cls ? `<em>${d.txt}</em>` : ''}</span>
       <b>${money(a.amounts[m])}</b><i class="chev">${ICON.chev}</i></li>`;
   };
   return `${monthNav()}
@@ -338,10 +340,6 @@ function monthView(ys: YearSheet | undefined): string {
   <ul class="bills">${aReceber.map((i) => incRow(i)).join('') || `<li class="done">${ICON.check}<span>Tudo recebido neste mês</span></li>`}</ul>
   ${ys.consig.length ? `<details class="fold"><summary><span>Consignados</span><b>${money(s.consignados)}</b></summary>
     <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span><b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
-  <details class="fold" open><summary><span>Resumo</span></summary>
-  <ul class="bills small">${ys.footer.map((f) => `<li class="bill static">
-      <span class="nm">${esc(f.label)}</span>
-      <b class="${f === ys.saldo && (f.amounts[m] ?? 0) < 0 ? 'negt' : ''}">${money(f.amounts[m])}</b></li>`).join('')}</ul></details>
   ${recebidos.length ? `<details class="fold"><summary><span>Recebidos (${recebidos.length})</span><b>${money(recebidos.reduce((t, i) => t + i.value, 0))}</b></summary>
     <ul class="bills small">${recebidos.map((i) => incRow(i, 'paid')).join('')}</ul></details>` : ''}
   ${pagas.length ? `<details class="fold"><summary><span>Pagas (${pagas.length})</span><b>${money(pago)}</b></summary>

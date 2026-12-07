@@ -85,6 +85,11 @@ li.bill .chev { color: var(--mute); display: grid; opacity: .6; } li.bill .chev 
 li.bill.today .day { background: var(--red); color: #fff; } li.bill.today em { color: var(--red); }
 li.bill.soon .day { background: var(--amber-bg); color: var(--amber); } li.bill.soon em { color: var(--amber); }
 li.bill.past:not(.paid) .day { background: var(--red-bg); color: var(--red); }
+/* semana vigente (dom–sáb): amarelo bem clarinho; vencida e não paga: vermelho bem clarinho */
+li.bill.week:not(.paid) { background: #fefbe6; } li.bill.week:not(.paid) .day { background: #fdf1b8; color: #8a6a00; }
+li.bill.past:not(.paid) { background: #fdf0f2; } li.bill.past:not(.paid) em { color: var(--red); }
+li.bill.today:not(.paid) .day { background: var(--red); color: #fff; }
+@media (prefers-color-scheme: dark) { li.bill.week:not(.paid) { background: #2a2610; } li.bill.past:not(.paid) { background: #2a1518; } }
 li.bill.paid { opacity: .7; } li.bill.paid .day { background: var(--green-bg); color: var(--green); } li.bill.paid b { text-decoration: line-through; }
 li.bill.muted { color: var(--mute); }
 li.bill.static { cursor: default; } li.bill.static:active { background: none; }
