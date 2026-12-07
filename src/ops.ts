@@ -87,7 +87,9 @@ export class Editor {
           return all;
         });
         const L = colLetter(c);
-        if (!changed && new RegExp(`\\$?${L}\\$?${lastAcc}(?!\\d)`).test(f)) { nf = `${f}+${L}${newRow}`; changed = true; }
+        // já coberta por um intervalo (o Excel estica SUM(D3:D10) sozinho ao inserir a linha)?
+        const covered = [...f.matchAll(/\$?[A-Z]{1,3}\$?(\d+):\$?[A-Z]{1,3}\$?(\d+)/g)].some((x) => Number(x[1]) <= newRow && newRow <= Number(x[2]));
+        if (!changed && !covered && new RegExp(`\\$?${L}\\$?${lastAcc}(?!\\d)`).test(f)) { nf = `${f}+${L}${newRow}`; changed = true; }
         if (changed) await this.be.setFormula(sheetName, addr(ys2.totalRow, c), nf);
       }
     }
@@ -252,7 +254,8 @@ export async function addRecs(ed: Editor, g: Grid | undefined, sheetNames: strin
   await ed.be.setValues(REC_SHEET, `A${row}:G${last}`, items.map((i) => [i.year, i.m + 1, i.day, i.desc, i.value, '', '']));
   await ed.be.setNumberFormat(REC_SHEET, `E${row}:E${last}`, MONEY_FMT);
 }
-export const MONEY_FMT = '_-"R$"* #,##0.00_-;-"R$"* #,##0.00_-;_-"R$"* "-"??_-;_-@_-';
+/** mesmo formato contábil usado nas abas de ano da CONTAS.xlsx */
+export const MONEY_FMT = '_($* #,##0.00_);_($* (#,##0.00);_($* "-"??_);_(@_)';
 
 export async function setRecStatus(ed: Editor, r: Rec, status: '' | 'Recebido' | 'Removido') {
   await ed.ensureBackup();
