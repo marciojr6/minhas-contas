@@ -4,8 +4,9 @@ import { demoBackend } from './demo';
 import { initAuth, login, logout, forgetAccount, searchFiles, graphBackend, FileRef } from './graph';
 import { CLIENT_ID, ALLOWED_ACCOUNT_HASHES, accountHash } from './config';
 import { Grid, colLetter } from './grid';
-import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Account } from './model';
-import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid } from './ops';
+import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Account, FooterRow } from './model';
+import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid,
+  REC_SHEET, Rec, parseRecs, addRecs, setRecStatus, editRec, footerBase, setFooterBase, nextRoman, addConsignado } from './ops';
 
 // ---------- estado ----------
 const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode' };
@@ -15,11 +16,15 @@ let ed: Editor;
 let sheetNames: string[] = [];
 const grids = new Map<string, Grid>();
 const years = new Map<string, YearSheet>();
-let view: 'mes' | 'ano' | 'outras' = 'mes';
+let view: 'mes' | 'ano' | 'total' | 'outras' = 'mes';
 let cur = { year: new Date().getFullYear(), m: new Date().getMonth() };
 let otherSel = '';
 let paid = new Map<string, PaidEntry>();
 const isPaid = (y: number, m: number, name: string) => paid.has(paidKey(y, m, name));
+let recs: Rec[] = [];
+/** abas internas do app / do resumo: não aparecem em "Outras" */
+const INTERNAL = [PAID_SHEET, REC_SHEET, 'Total'];
+const isInternal = (n: string) => INTERNAL.some((x) => x.toLowerCase() === n.trim().toLowerCase());
 
 const $app = document.getElementById('app')!;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -81,7 +86,7 @@ async function guard<T>(label: string, fn: () => Promise<T>): Promise<T | undefi
 function welcome(msg = '') {
   $app.innerHTML = `
   <div class="welcome">
-    <div class="logo">R$</div>
+    <div class="logo">$</div>
     <h1>Minhas Contas</h1>
     <p>App de uso pessoal e exclusivo.</p>
     ${msg ? `<p class="note">${msg}</p>` : ''}
@@ -132,7 +137,8 @@ async function loadAll() {
     if (isYearSheet(n)) { const ys = parseYear(g); if (ys) years.set(n, ys); }
   }));
   paid = parsePaid(grids.get(PAID_SHEET));
-  if (!otherSel) otherSel = sheetNames.find((n) => !years.has(n) && n !== PAID_SHEET) ?? '';
+  recs = parseRecs(grids.get(REC_SHEET));
+  if (!otherSel) otherSel = sheetNames.find((n) => !years.has(n) && !isInternal(n)) ?? '';
 }
 
 async function reloadSheet(name: string) {
@@ -141,6 +147,7 @@ async function reloadSheet(name: string) {
   grids.set(name, g);
   if (isYearSheet(name)) { const ys = parseYear(g); if (ys) years.set(name, ys); }
   if (name === PAID_SHEET) paid = parsePaid(g);
+  if (name === REC_SHEET) recs = parseRecs(g);
 }
 
 const ICON = {
@@ -152,6 +159,10 @@ const ICON = {
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
   chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  sum: '<svg viewBox="0 0 24 24"><path d="M18 5H6l6 7-6 7h12"/></svg>',
+  in: '<svg viewBox="0 0 24 24"><path d="M12 4v12M6 10l6 6 6-6M5 20h14"/></svg>',
+  out: '<svg viewBox="0 0 24 24"><path d="M12 20V8M6 14l6-6 6 6M5 4h14"/></svg>',
+  x: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
 };
 
@@ -168,11 +179,28 @@ function pickInitialMonth() {
 // ---------- meses quitados (todas as contas pagas) ----------
 let showQuitado = ''; // mês quitado aberto pelo menu (fica visível até sair dele)
 const mKey = (y: number, m: number) => `${y}-${m}`;
+/** Mês resolvido: todas as contas pagas, salário e adiantamento recebidos e nenhum recebível pendente. */
 function isQuitado(y: number, m: number): boolean {
   const ys = yearSheet(y);
   if (!ys) return false;
   const c = ys.accounts.filter((a) => a.amounts[m] !== null);
-  return c.length > 0 && c.every((a) => isPaid(y, m, a.name));
+  if (!c.length || !c.every((a) => isPaid(y, m, a.name))) return false;
+  return incomes(ys, m).every((i) => i.done);
+}
+
+// ---------- a receber ----------
+interface Income { key: string; kind: 'sal' | 'adi' | 'rec'; name: string; day: number | null; value: number; done: boolean; rec?: Rec }
+function incomes(ys: YearSheet, m: number): Income[] {
+  const out: Income[] = [];
+  const foot = (kind: 'sal' | 'adi', f: FooterRow | null, name: string, day: number | null) => {
+    const v = f?.amounts[m];
+    if (f && v) out.push({ key: kind, kind, name, day, value: v, done: isPaid(ys.year, m, name) });
+  };
+  foot('adi', ys.adi, 'Adiantamento', null);
+  foot('sal', ys.sal, 'Salário', null);
+  for (const r of recs) if (r.year === ys.year && r.m === m && r.status !== 'Removido')
+    out.push({ key: `rec:${r.row}`, kind: 'rec', name: r.desc || 'Recebível', day: r.day, value: r.value, done: r.status === 'Recebido', rec: r });
+  return out.sort((a, b) => (a.day ?? 99) - (b.day ?? 99));
 }
 function allMonths() {
   return [...years.values()].map((y) => y.year).sort().flatMap((y) => Array.from({ length: 12 }, (_, m) => ({ year: y, m })));
@@ -203,23 +231,24 @@ function render() {
   const ys = yearSheet();
   $app.innerHTML = `
   <header class="top">
-    <b class="brand"><span class="mini">R$</span>Minhas Contas${be!.kind === 'demo' ? ' <span class="tag">demo</span>' : ''}</b>
+    <b class="brand"><span class="mini">$</span>Minhas Contas${be!.kind === 'demo' ? ' <span class="tag">demo</span>' : ''}</b>
     <div class="row">
       <button id="refresh" class="icon" title="Atualizar">${ICON.refresh}</button>
       <button id="menu" class="icon" title="Opções">${ICON.more}</button>
     </div>
   </header>
-  <main id="main">${view === 'mes' ? monthView(ys) : view === 'ano' ? yearView(ys) : otherView()}</main>
-  ${view !== 'outras' ? '<button id="add" class="fab" title="Nova conta">+</button>' : ''}
+  <main id="main">${view === 'mes' ? monthView(ys) : view === 'ano' ? yearView(ys) : view === 'total' ? totalView() : otherView()}</main>
+  ${view === 'mes' || view === 'ano' ? '<button id="add" class="fab" title="Adicionar">+</button>' : ''}
   <nav class="tabs">
     <button data-v="mes" class="${view === 'mes' ? 'on' : ''}">${ICON.cal}<span>Mês</span></button>
     <button data-v="ano" class="${view === 'ano' ? 'on' : ''}">${ICON.grid}<span>Ano</span></button>
+    <button data-v="total" class="${view === 'total' ? 'on' : ''}">${ICON.sum}<span>Total</span></button>
     <button data-v="outras" class="${view === 'outras' ? 'on' : ''}">${ICON.folder}<span>Outras</span></button>
   </nav>`;
   $app.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.onclick = () => { view = b.dataset.v as any; render(); });
   $app.querySelector<HTMLButtonElement>('#refresh')!.onclick = async () => { await guard('Atualizando…', loadAll); render(); toast('Planilha atualizada.'); };
   $app.querySelector<HTMLButtonElement>('#menu')!.onclick = menu;
-  $app.querySelector<HTMLButtonElement>('#add')?.addEventListener('click', () => addDialog());
+  $app.querySelector<HTMLButtonElement>('#add')?.addEventListener('click', addChoice);
   bindView(ys);
 }
 
@@ -229,12 +258,14 @@ function menu() {
     <div class="stack">
       ${allMonths().filter((x) => isQuitado(x.year, x.m)).map((x) => `<button value="q:${x.year}:${x.m}" class="ghost">✓ ${MES_CURTO[x.m]}/${x.year} (quitado)</button>`).join('')}
       ${be!.kind === 'graph' ? '<button value="file" class="ghost">Trocar de planilha</button>' : ''}
+      <button value="consig" class="ghost">Adicionar consignado…</button>
       <button value="out" class="ghost">${be!.kind === 'demo' ? 'Sair da demonstração' : 'Sair da conta Microsoft'}</button>
       <button value="x" class="primary">Fechar</button>
     </div>`);
   d.addEventListener('close', () => {
     if (d.returnValue.startsWith('q:')) { const [, y, mm] = d.returnValue.split(':').map(Number); cur = { year: y, m: mm }; showQuitado = mKey(y, mm); view = 'mes'; render(); }
     if (d.returnValue === 'file') { localStorage.removeItem(LS.file); start(); }
+    if (d.returnValue === 'consig') consigDialog();
     if (d.returnValue === 'out') {
       if (be!.kind === 'demo') { localStorage.removeItem(LS.mode); be = null; start(); }
       else { localStorage.removeItem(LS.file); logout(); }
@@ -278,6 +309,12 @@ function monthView(ys: YearSheet | undefined): string {
   const pct = s.pagar > 0 ? Math.min(100, Math.round((pago / s.pagar) * 100)) : 0;
   const sem = ys.accounts.filter((a) => a.amounts[m] === null);
   const neg = (s.saldo ?? 0) < 0;
+  const inc = incomes(ys, m);
+  const aReceber = inc.filter((i) => !i.done), recebidos = inc.filter((i) => i.done);
+  const incRow = (i: Income, cls = '') => `<li class="bill in ${cls}" data-inc="${i.key}">
+      <span class="day">${i.day ? `<small>dia</small>${i.day}` : ICON.in}</span>
+      <span class="nm">${esc(i.name)}${i.kind === 'rec' ? '<em class="ex">extra</em>' : ''}</span>
+      <b class="pos">${money(i.value)}</b><i class="chev">${ICON.chev}</i></li>`;
   const row = (a: Account, cls = '') => {
     const d = dueInfo(a.day);
     return `<li class="bill ${cls} ${d.cls}" data-row="${a.row}">
@@ -295,12 +332,16 @@ function monthView(ys: YearSheet | undefined): string {
   </section>
   <div class="sec-h"><h3>A pagar</h3><span>${abertas.length ? money(falta) : ''}</span></div>
   <ul class="bills">${abertas.map((a) => row(a)).join('') || `<li class="done">${ICON.check}<span>Tudo pago neste mês</span></li>`}</ul>
+  <div class="sec-h"><h3>A receber</h3><span class="pos">${aReceber.length ? money(aReceber.reduce((t, i) => t + i.value, 0)) : ''}</span></div>
+  <ul class="bills">${aReceber.map((i) => incRow(i)).join('') || `<li class="done">${ICON.check}<span>Tudo recebido neste mês</span></li>`}</ul>
   ${ys.consig.length ? `<details class="fold"><summary><span>Consignados</span><b>${money(s.consignados)}</b></summary>
     <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span><b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
   <details class="fold" open><summary><span>Resumo</span></summary>
-  <ul class="bills small">${ys.footer.map((f, i) => `<li class="bill foot ${f.formulaMonths[m] ? 'static' : 'editable'}" data-foot="${i}">
+  <ul class="bills small">${ys.footer.map((f) => `<li class="bill static">
       <span class="nm">${esc(f.label)}</span>
-      <b class="${i === ys.footer.length - 1 && (f.amounts[m] ?? 0) < 0 ? 'negt' : ''}">${money(f.amounts[m])}</b>${f.formulaMonths[m] ? '' : `<i class="chev">${ICON.edit}</i>`}</li>`).join('')}</ul></details>
+      <b class="${f === ys.saldo && (f.amounts[m] ?? 0) < 0 ? 'negt' : ''}">${money(f.amounts[m])}</b></li>`).join('')}</ul></details>
+  ${recebidos.length ? `<details class="fold"><summary><span>Recebidos (${recebidos.length})</span><b>${money(recebidos.reduce((t, i) => t + i.value, 0))}</b></summary>
+    <ul class="bills small">${recebidos.map((i) => incRow(i, 'paid')).join('')}</ul></details>` : ''}
   ${pagas.length ? `<details class="fold"><summary><span>Pagas (${pagas.length})</span><b>${money(pago)}</b></summary>
     <ul class="bills small">${pagas.map((a) => row(a, 'paid')).join('')}</ul></details>` : ''}
   ${sem.length ? `<details class="fold"><summary><span>Sem parcela (${sem.length})</span></summary>
@@ -310,17 +351,32 @@ function monthView(ys: YearSheet | undefined): string {
 function yearView(ys: YearSheet | undefined): string {
   if (!ys) return `<p class="empty">Nenhuma aba de ano encontrada.</p>`;
   const ylist = [...years.values()].map((y) => y.year).sort();
+  const ms = Array.from({ length: 12 }, (_, m) => m).filter((m) => !isQuitado(ys.year, m) || mKey(ys.year, m) === showQuitado);
+  const nq = 12 - ms.length;
+  const sum = (a: (number | null)[]) => a.reduce<number>((t, v) => t + (v ?? 0), 0);
+  const saldoAno = sum(ys.saldo?.amounts ?? []);
+  const entraAno = sum(Array.from({ length: 12 }, (_, m) => summary(ys, m).receber));
+  const saiAno = sum(ys.totals);
+  const cells = (arr: (number | null)[], f: (v: number | null, m: number) => string) => ms.map((m) => f(arr[m], m)).join('');
   return `<div class="monthnav"><select id="ysel">${ylist.map((y) => `<option ${y === ys.year ? 'selected' : ''}>${y}</option>`).join('')}</select></div>
+  <section class="hero ${saldoAno < 0 ? 'neg' : 'good'}">
+    <small>Saldo do ano ${ys.year}</small>
+    <strong>${money(saldoAno)}</strong>
+    <div class="hero-row"><span>Entra <b>${money(entraAno)}</b></span><span>Contas <b>${money(saiAno)}</b></span></div>
+  </section>
   <div class="gridwrap"><table class="grid">
-    <thead><tr><th class="stick">Conta</th>${MES_CURTO.map((m, i) => `<th class="${i === cur.m ? 'cur' : ''}">${m}</th>`).join('')}</tr></thead>
+    <thead><tr><th class="stick">Conta</th>${ms.map((i) => `<th class="${i === cur.m ? 'cur' : ''}">${MES_CURTO[i]}</th>`).join('')}</tr></thead>
     <tbody>
-    ${ys.accounts.map((a) => `<tr><th class="stick"><span class="d">${a.day ?? ''}</span>${esc(a.name)}</th>${a.amounts.map((v, m) =>
-      `<td data-row="${a.row}" data-m="${m}" class="${v === null ? 'off' : isPaid(ys.year, m, a.name) ? 'paid' : ''} ${m === cur.m ? 'cur' : ''}">${v === null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`).join('')}</tr>`).join('')}
-    <tr class="total"><th class="stick">Total</th>${ys.totals.map((v) => `<td>${money(v)}</td>`).join('')}</tr>
-    ${ys.consig.map((c) => `<tr class="cons"><th class="stick">Consig. ${esc(c.name)}</th>${c.amounts.map((v) => `<td>${v === null ? '' : money(v)}</td>`).join('')}</tr>`).join('')}
-    ${ys.footer.map((f, i) => `<tr class="${i === ys.footer.length - 1 ? 'saldo' : 'cons'}"><th class="stick">${esc(f.label)}</th>${f.amounts.map((v) => `<td class="${(v ?? 0) < 0 ? 'negt' : ''}">${money(v)}</td>`).join('')}</tr>`).join('')}
+    ${ys.accounts.map((a) => `<tr><th class="stick"><span class="d">${a.day ?? ''}</span>${esc(a.name)}</th>${cells(a.amounts, (v, m) =>
+      `<td data-row="${a.row}" data-m="${m}" class="${v === null ? 'off' : isPaid(ys.year, m, a.name) ? 'paid' : ''} ${m === cur.m ? 'cur' : ''}">${v === null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`)}</tr>`).join('')}
+    <tr class="total"><th class="stick">Total</th>${cells(ys.totals, (v) => `<td>${money(v)}</td>`)}</tr>
+    ${ys.consig.map((c) => `<tr class="cons"><th class="stick">Consig. ${esc(c.name)}</th>${cells(c.amounts, (v) => `<td>${v === null ? '' : money(v)}</td>`)}</tr>`).join('')}
+    ${ys.footer.map((f) => `<tr class="${f === ys.saldo ? 'saldo' : 'cons'}"><th class="stick">${esc(f.label)}</th>${cells(f.amounts, (v, m) => {
+      const ok = (f === ys.sal || f === ys.adi) && isPaid(ys.year, m, f === ys.sal ? 'Salário' : 'Adiantamento');
+      return `<td class="${(v ?? 0) < 0 ? 'negt' : ''} ${ok ? 'paid' : ''}">${money(v)}</td>`;
+    })}</tr>`).join('')}
     </tbody></table></div>
-  <p class="hint center">Verde = paga · escura = sem parcela</p>`;
+  <p class="hint center">Verde = paga/recebido · escura = sem parcela${nq ? ` · ${nq} ${nq > 1 ? 'meses quitados ocultos' : 'mês quitado oculto'}` : ''}</p>`;
 }
 
 function cellText(v: unknown, f: unknown): string {
@@ -335,10 +391,57 @@ function cellText(v: unknown, f: unknown): string {
   return v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+/** "Saldo restante" da aba VV (dívida pausada), se existir. */
+function vvRestante(): number {
+  const n = sheetNames.find((x) => x.trim().toUpperCase() === 'VV');
+  const g = n ? grids.get(n) : undefined;
+  if (!g) return 0;
+  for (let i = 0; i < g.values.length; i++)
+    for (let j = 0; j < g.values[i].length; j++)
+      if (/saldo\s*restante/i.test(String(g.values[i][j] ?? '')))
+        for (let k = i + 1; k < g.values.length; k++) { const v = g.values[k]?.[j]; if (typeof v === 'number') return v; }
+  return 0;
+}
+
+function totalView(): string {
+  const ylist = [...years.values()].sort((a, b) => a.year - b.year);
+  if (!ylist.length) return '<p class="empty">Nenhuma aba de ano encontrada.</p>';
+  const sum = (a: (number | null | undefined)[]) => a.reduce<number>((t, v) => t + (v ?? 0), 0);
+  const M = Array.from({ length: 12 }, (_, m) => m);
+  const per = ylist.map((ys) => {
+    const entra = sum(M.map((m) => summary(ys, m).receber));
+    const sai = sum(ys.totals);
+    return { year: ys.year, entra, sai, saldo: entra - sai,
+      sal: sum(ys.sal?.amounts ?? []), adi: sum(ys.adi?.amounts ?? []), ext: sum(ys.ext?.amounts ?? []), cons: sum(M.map((m) => summary(ys, m).consignados)) };
+  });
+  const T = (k: keyof typeof per[0]) => sum(per.map((p) => p[k] as number));
+  const vv = vvRestante();
+  const entra = T('entra'), contas = T('sai'), sai = contas + vv, saldo = entra - sai;
+  const span = `${ylist[0].year} a ${ylist[ylist.length - 1].year}`;
+  return `<div class="monthnav"><h2>Total · ${span}</h2></div>
+  <section class="hero blue">
+    <small>${ICON.in} Tudo que entra</small><strong>${money(entra)}</strong>
+    <div class="hero-row sm"><span>Salário líquido <b>${money(T('sal'))}</b></span><span>Adiant. <b>${money(T('adi'))}</b></span></div>
+    <div class="hero-row sm"><span>Extras (recebíveis) <b>${money(T('ext'))}</b></span><span>Consignados descontados <b>${money(T('cons'))}</b></span></div>
+  </section>
+  <section class="hero red">
+    <small>${ICON.out} Tudo que sai</small><strong>${money(sai)}</strong>
+    <div class="hero-row sm"><span>Contas <b>${money(contas)}</b></span>${vv ? `<span>VV (pausado) <b>${money(vv)}</b></span>` : ''}</div>
+  </section>
+  <section class="hero ${saldo < 0 ? 'neg' : 'good'}">
+    <small>Saldo geral</small><strong>${money(saldo)}</strong>
+    <div class="hero-row sm"><span>Entra − sai, de ${span}</span></div>
+  </section>
+  <div class="sec-h"><h3>Por ano</h3></div>
+  <ul class="bills small yrs">${per.map((p) => `<li class="bill static"><span class="nm"><b>${p.year}</b><em>entra ${money(p.entra)} · sai ${money(p.sai)}</em></span>
+    <b class="${p.saldo < 0 ? 'negt' : 'pos'}">${money(p.saldo)}</b></li>`).join('')}</ul>
+  <p class="hint center">Calculado direto das abas de cada ano${vv ? ' + saldo restante da VV' : ''}.</p>`;
+}
+
 function otherView(): string {
-  const others = sheetNames.filter((n) => !years.has(n));
+  const others = sheetNames.filter((n) => !years.has(n) && !isInternal(n));
   if (!others.length) return '<p class="empty">Não há outras abas.</p>';
-  const g = grids.get(otherSel) ?? grids.get(others[0])!;
+  const g = (others.includes(otherSel) && grids.get(otherSel)) || grids.get(others[0])!;
   const rows: string[] = [];
   g.values.forEach((r, i) => {
     if (!r.some((v) => v !== '' && v !== null)) return;
@@ -366,7 +469,10 @@ function bindView(ys: YearSheet | undefined) {
     const m = Number(td.dataset.m);
     if (acc) (acc.amounts[m] === null ? editDialog(ys, acc, m) : actionSheet(ys, acc, m));
   });
-  $app.querySelectorAll<HTMLElement>('li.foot.editable').forEach((li) => li.onclick = () => footDialog(ys, Number(li.dataset.foot), cur.m));
+  $app.querySelectorAll<HTMLElement>('li.bill[data-inc]').forEach((li) => li.onclick = () => {
+    const i = incomes(ys, cur.m).find((x) => x.key === li.dataset.inc);
+    if (i) incomeSheet(ys, i, cur.m);
+  });
 }
 
 // ---------- diálogos de edição ----------
@@ -392,24 +498,13 @@ function actionSheet(ys: YearSheet, acc: Account, m: number) {
       await guard('Marcando como paga…', async () => {
         await markPaid(ed, ys, acc, m, grids.get(PAID_SHEET), sheetNames);
         await Promise.all([PAID_SHEET, ys.name].map(reloadSheet));
-        if (isQuitado(ys.year, m)) {
-          await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), true);
-          if (showQuitado === mKey(ys.year, m)) showQuitado = '';
-          skipQuitado(1);
-          render();
-          toast(`${MESES[m]} ${ys.year} quitado ✓ — mês ocultado.`, undefined, 7000);
-        } else {
-          render();
-          toast(`${acc.name}: paga ✓`);
-        }
+        await resolved(ys, m, `${acc.name}: paga ✓`);
       });
     } else if (d.returnValue === 'unpay' && entry) {
       await guard('Desmarcando…', async () => {
-        const eraQuitado = isQuitado(ys.year, m);
+        const era = await reopening(ys, m);
         await unmarkPaid(ed, ys, acc, m, entry);
-        if (eraQuitado) await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), false);
-        if (showQuitado === mKey(ys.year, m)) showQuitado = '';
-        await afterWrite([PAID_SHEET, ys.name], undefined, eraQuitado ? `${acc.name}: voltou para "A pagar" — mês reaberto.` : `${acc.name}: voltou para "A pagar"`);
+        await afterWrite([PAID_SHEET, ys.name], undefined, `${acc.name}: voltou para "A pagar"${era ? ' — mês reaberto' : ''}`);
       });
     } else if (d.returnValue === 'edit') editDialog(ys, acc, m);
   });
@@ -464,19 +559,170 @@ function editDialog(ys: YearSheet, acc: Account, m: number) {
   });
 }
 
-function footDialog(ys: YearSheet, i: number, m: number) {
-  const f = ys.footer[i];
-  const v = f.amounts[m];
+/** Depois de pagar/receber algo: se o mês ficou todo resolvido, oculta a coluna na planilha e some do app. */
+async function resolved(ys: YearSheet, m: number, msg: string) {
+  if (isQuitado(ys.year, m)) {
+    await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), true);
+    if (showQuitado === mKey(ys.year, m)) showQuitado = '';
+    skipQuitado(1);
+    render();
+    toast(`${MESES[m]} ${ys.year} quitado ✓ — mês ocultado.`, undefined, 7000);
+  } else { render(); toast(msg); }
+}
+/** Antes de desfazer um pagamento/recebimento: se o mês estava quitado, reexibe a coluna. */
+async function reopening(ys: YearSheet, m: number) {
+  const era = isQuitado(ys.year, m);
+  if (era) await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), false);
+  if (showQuitado === mKey(ys.year, m)) showQuitado = '';
+  return era;
+}
+
+function incomeSheet(ys: YearSheet, i: Income, m: number) {
   const d = modal(`
-    <h3>${esc(f.label)}</h3>
-    <p class="hint">${MESES[m]} de ${ys.year}</p>
-    <label>Valor<input id="v" inputmode="decimal" value="${moneyInput(v)}"></label>
+    <div class="sheet-h"><h3>${esc(i.name)}</h3><p>${MES_CURTO[m]}/${ys.year}${i.day ? ` · dia ${i.day}` : ''}${i.kind === 'rec' ? ' · extra' : ''}</p><strong class="pos">${money(i.value)}</strong></div>
+    <div class="actions-big">
+      ${i.done
+        ? `<button value="undo" class="act">${ICON.undo}<span>Desmarcar</span></button>`
+        : `<button value="ok" class="act recv">${ICON.check}<span>Recebido</span></button>`}
+      <button value="edit" class="act">${ICON.edit}<span>Editar</span></button>
+    </div>
+    ${i.kind === 'rec' && !i.done ? '<div class="links"><button value="del" class="link danger-t">Remover recebível</button></div>' : ''}
+    <button value="x" class="ghost wide">Fechar</button>`);
+  d.addEventListener('close', async () => {
+    const act = d.returnValue;
+    const f = i.kind === 'sal' ? ys.sal! : i.kind === 'adi' ? ys.adi! : null;
+    if (act === 'ok') {
+      await guard('Marcando como recebido…', async () => {
+        if (f) { await markPaid(ed, ys, { ...f, name: i.name }, m, grids.get(PAID_SHEET), sheetNames); await Promise.all([PAID_SHEET, ys.name].map(reloadSheet)); }
+        else { await setRecStatus(ed, i.rec!, 'Recebido'); await reloadSheet(REC_SHEET); }
+        await resolved(ys, m, `${i.name}: recebido ✓`);
+      });
+    } else if (act === 'undo') {
+      await guard('Desmarcando…', async () => {
+        const era = await reopening(ys, m);
+        if (f) { const e = paid.get(paidKey(ys.year, m, i.name)); if (e) await unmarkPaid(ed, ys, f, m, e); await afterWrite([PAID_SHEET, ys.name], undefined, `${i.name}: voltou para "A receber"${era ? ' — mês reaberto' : ''}`); }
+        else { await setRecStatus(ed, i.rec!, ''); await afterWrite([REC_SHEET], undefined, `${i.name}: voltou para "A receber"${era ? ' — mês reaberto' : ''}`); }
+      });
+    } else if (act === 'edit') {
+      if (f) footEditDialog(ys, f, i.name, m); else recDialog(i.rec);
+    } else if (act === 'del') {
+      const ok = await confirmBox(`Remover <b>${esc(i.name)}</b> (${money(i.value)}) de ${MES_CURTO[m]}/${ys.year}?<br><br>Ele sai do saldo. Na planilha a linha só fica oculta (nada é apagado).`, 'Remover', true);
+      if (!ok) return;
+      await guard('Removendo…', async () => { await setRecStatus(ed, i.rec!, 'Removido'); await Promise.all([REC_SHEET, ys.name].map(reloadSheet)); await resolved(ys, m, `${i.name}: removido.`); });
+    }
+  });
+}
+
+/** Edita salário (valor base, antes dos consignados) ou adiantamento. */
+function footEditDialog(ys: YearSheet, f: FooterRow, name: string, m: number) {
+  const g = grids.get(ys.name)!;
+  const base = footerBase(g, ys, f, m);
+  const isSal = f === ys.sal;
+  const d = modal(`
+    <div class="sheet-h"><h3>Editar · ${esc(name)}</h3><p>${MES_CURTO[m]}/${ys.year}</p></div>
+    <label>${isSal ? 'Salário base (antes dos consignados)' : 'Valor'}<input id="v" inputmode="decimal" value="${moneyInput(base)}"></label>
+    ${isSal ? '<p class="hint">Os consignados continuam sendo descontados automaticamente (e o 13º de nov/dez continua somado).</p>' : ''}
+    <label class="check"><input id="next" type="checkbox"> Aplicar também aos meses seguintes</label>
     <div class="stack"><button value="save" class="primary">Salvar</button><button value="x" class="ghost">Cancelar</button></div>`);
   d.addEventListener('close', async () => {
     if (d.returnValue !== 'save') return;
     const nv = parseMoney(d.querySelector<HTMLInputElement>('#v')!.value);
-    if (nv === null || nv === v) return;
-    await guard('Salvando…', async () => { await ed.setFooter(ys, f.row, m, nv, f.formulaMonths[m]); await afterWrite([ys.name]); });
+    if (nv === null) return;
+    const all = d.querySelector<HTMLInputElement>('#next')!.checked;
+    await guard('Salvando…', async () => {
+      const touched: string[] = [];
+      for (const y of [...years.values()].sort((a, b) => a.year - b.year)) {
+        if (y.year < ys.year || (!all && y.year !== ys.year)) continue;
+        const ff = isSal ? y.sal : y.adi;
+        if (!ff) continue;
+        for (let mm = y.year === ys.year ? m : 0; mm < 12; mm++) {
+          if (!all && mm !== m) continue;
+          if (ff.amounts[mm] === null) continue;
+          busy(`Salvando ${MES_CURTO[mm]}/${y.year}…`);
+          await setFooterBase(ed, grids.get(y.name)!, y, ff, mm, nv);
+        }
+        touched.push(y.name);
+      }
+      await afterWrite(touched);
+    });
+  });
+}
+
+/** Novo recebível (rec = undefined) ou edição de um existente. */
+function recDialog(rec?: Rec) {
+  const ylist = [...years.values()].map((y) => y.year).sort();
+  const d = modal(`
+    <div class="sheet-h"><h3>${rec ? 'Editar recebível' : 'Novo recebível'}</h3></div>
+    <label>Descrição<input id="n" required placeholder="ex.: Trabalho extra, Fulano me deve" value="${esc(rec?.desc ?? '')}" autocomplete="off"></label>
+    <div class="row2">
+      <label>Valor<input id="v" inputmode="decimal" required placeholder="0,00" value="${rec ? moneyInput(rec.value) : ''}"></label>
+      <label>Dia<input id="day" type="number" min="1" max="31" value="${rec?.day ?? ''}"></label>
+    </div>
+    ${rec ? '' : `<div class="row2">
+      <label>Mês<input id="ini" type="month" value="${cur.year}-${String(cur.m + 1).padStart(2, '0')}" min="${ylist[0]}-01" max="${ylist[ylist.length - 1]}-12"></label>
+      <label>Vezes<input id="qt" type="number" min="1" max="240" value="1"></label>
+    </div>`}
+    <div class="stack"><button value="save" class="primary">Salvar</button><button value="x" class="ghost">Cancelar</button></div>`);
+  const $ = (id: string) => d.querySelector<HTMLInputElement>('#' + id);
+  d.querySelector<HTMLButtonElement>('button[value=save]')!.addEventListener('click', (e) => {
+    if (!$('n')!.value.trim() || !parseMoney($('v')!.value)) { e.preventDefault(); toast('Preencha descrição e valor.'); }
+  });
+  d.addEventListener('close', async () => {
+    if (d.returnValue !== 'save') return;
+    const desc = $('n')!.value.trim(), value = parseMoney($('v')!.value)!, day = Number($('day')!.value) || 0;
+    await guard('Gravando…', async () => {
+      if (rec) {
+        await editRec(ed, rec, { desc, value, day: day || (rec.day ?? 0) });
+      } else {
+        const [y, mo] = $('ini')!.value.split('-').map(Number);
+        const n = Math.max(1, Number($('qt')!.value) || 1);
+        const items = Array.from({ length: n }, (_, k) => ({ year: y + Math.floor((mo - 1 + k) / 12), m: (mo - 1 + k) % 12, day, desc, value }));
+        await addRecs(ed, grids.get(REC_SHEET), sheetNames, items);
+      }
+      await loadAll();
+      render();
+      toast(rec ? 'Recebível atualizado.' : 'Recebível salvo — já entra no saldo do mês.');
+    });
+  });
+}
+
+function addChoice() {
+  const d = modal(`<div class="sheet-h"><h3>Adicionar</h3></div>
+    <div class="actions-big">
+      <button value="conta" class="act pay-out">${ICON.out}<span>Conta</span></button>
+      <button value="rec" class="act recv">${ICON.in}<span>Recebível</span></button>
+    </div>
+    <button value="x" class="ghost wide">Fechar</button>`);
+  d.addEventListener('close', () => { if (d.returnValue === 'conta') addDialog(); if (d.returnValue === 'rec') recDialog(); });
+}
+
+function consigDialog() {
+  const all = [...years.values()];
+  const roman = nextRoman(all);
+  const ylist = all.map((y) => y.year).sort();
+  const d = modal(`
+    <div class="sheet-h"><h3>Novo consignado (${roman})</h3><p>Desconta do salário nos meses escolhidos</p></div>
+    <label>Valor da parcela<input id="v" inputmode="decimal" required placeholder="0,00"></label>
+    <div class="row2">
+      <label>1ª parcela<input id="ini" type="month" value="${cur.year}-${String(cur.m + 1).padStart(2, '0')}" min="${ylist[0]}-01" max="${ylist[ylist.length - 1]}-12"></label>
+      <label>Parcelas<input id="qt" type="number" min="1" max="240" value="12"></label>
+    </div>
+    <div class="stack"><button value="save" class="primary">Salvar</button><button value="x" class="ghost">Cancelar</button></div>`);
+  const $ = (id: string) => d.querySelector<HTMLInputElement>('#' + id)!;
+  d.addEventListener('close', async () => {
+    if (d.returnValue !== 'save') return;
+    const v = parseMoney($('v').value);
+    if (!v) return toast('Valor inválido.');
+    const [y, mo] = $('ini').value.split('-').map(Number);
+    const n = Math.max(1, Number($('qt').value) || 1);
+    const ok = await confirmBox(`Lançar consignado <b>${roman}</b>: ${n}× ${money(v)} a partir de ${MES_CURTO[mo - 1]}/${y}?`, 'Lançar');
+    if (!ok) return;
+    await guard('Gravando…', async () => {
+      const r = await addConsignado(ed, sheetNames, roman, v, y, mo - 1, n, (t) => busy(t));
+      await loadAll();
+      render();
+      toast(`${r.written} parcela(s) do consignado ${roman} salvas.${r.missing.length ? ` Sem aba: ${r.missing.join(', ')}.` : ''}`, undefined, 8000);
+    });
   });
 }
 
@@ -568,3 +814,6 @@ async function start() {
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');
 start();
+
+// Somente em desenvolvimento local: permite inspecionar a planilha pelo console.
+if (import.meta.env.DEV) (window as any).__app = { get be() { return be; }, grids, years };

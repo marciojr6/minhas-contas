@@ -120,6 +120,24 @@ export function graphBackend(f: FileRef): Backend {
     async insertRow(sheet, row) {
       await api(`${rg(sheet, `${row}:${row}`)}/insert`, { method: 'POST', body: JSON.stringify({ shift: 'Down' }) });
     },
+    async setFormulas(sheet, a, formulas) {
+      await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify({ formulas }) });
+    },
+    async setNumberFormat(sheet, a, format) {
+      const { row: r1, col: c1 } = parseAddress(a);
+      const { row: r2, col: c2 } = parseAddress(a.split(':')[1] ?? a);
+      const numberFormat = Array.from({ length: r2 - r1 + 1 }, () => Array(c2 - c1 + 1).fill(format));
+      await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify({ numberFormat }) });
+    },
+    async setRowHidden(sheet, row, hidden) {
+      await api(`${rg(sheet, `${row}:${row}`)}/format`, { method: 'PATCH', body: JSON.stringify({ rowHidden: hidden }) });
+    },
+    async autofit(sheet, a) {
+      await api(`${rg(sheet, a)}/format/autofitColumns`, { method: 'POST', body: '{}' });
+    },
+    async moveSheet(sheet, position) {
+      await api(ws(sheet), { method: 'PATCH', body: JSON.stringify({ position }) });
+    },
     async backup() {
       const d = new Date();
       const p = (n: number) => String(n).padStart(2, '0');

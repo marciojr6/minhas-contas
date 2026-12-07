@@ -19,6 +19,16 @@ export interface Backend {
   setColumnHidden(sheet: string, col: string, hidden: boolean): Promise<void>;
   /** Insere uma linha inteira (empurra as de baixo). */
   insertRow(sheet: string, row: number): Promise<void>;
+  /** Grava um bloco com fórmulas e/ou valores (texto começando com "=" vira fórmula). */
+  setFormulas(sheet: string, address: string, formulas: (string | number)[][]): Promise<void>;
+  /** Aplica um formato de número a um intervalo inteiro (ex.: D3:P20). */
+  setNumberFormat(sheet: string, address: string, format: string): Promise<void>;
+  /** Oculta ou reexibe uma linha inteira. Não apaga nada. */
+  setRowHidden(sheet: string, row: number, hidden: boolean): Promise<void>;
+  /** Ajusta a largura das colunas ao conteúdo. */
+  autofit(sheet: string, address: string): Promise<void>;
+  /** Muda a posição da aba (0 = primeira). */
+  moveSheet(sheet: string, position: number): Promise<void>;
   /** Cria uma cópia de segurança do arquivo inteiro. Retorna o nome da cópia. */
   backup(): Promise<string>;
 }

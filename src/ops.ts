@@ -4,7 +4,7 @@
 //  - nunca apaga linhas/abas; "remover" = limpar valor do mês e pintar de preto (como na planilha)
 import { Backend } from './backend';
 import { Grid, addr, colLetter, formula, isFormula } from './grid';
-import { YearSheet, parseYear, Account } from './model';
+import { YearSheet, parseYear, Account, Row, FooterRow } from './model';
 
 const BLACK = '#000000';
 
@@ -179,7 +179,7 @@ function nextFreeRow(g: Grid | undefined): number {
   return last + 1;
 }
 
-export async function markPaid(ed: Editor, ys: YearSheet, acc: Account, m: number, paidGrid: Grid | undefined, sheetNames: string[]) {
+export async function markPaid(ed: Editor, ys: YearSheet, acc: Row, m: number, paidGrid: Grid | undefined, sheetNames: string[]) {
   await ed.ensureBackup();
   if (!sheetNames.includes(PAID_SHEET)) {
     await ed.be.addSheet(PAID_SHEET);
@@ -190,8 +190,137 @@ export async function markPaid(ed: Editor, ys: YearSheet, acc: Account, m: numbe
   await ed.be.setFill(ys.name, addr(acc.row, ys.monthCols[m]), PAID_GREEN);
 }
 
-export async function unmarkPaid(ed: Editor, ys: YearSheet, acc: Account, m: number, entry: PaidEntry) {
+export async function unmarkPaid(ed: Editor, ys: YearSheet, acc: Row, m: number, entry: PaidEntry) {
   await ed.ensureBackup();
   await ed.be.clearContents(PAID_SHEET, `A${entry.row}:E${entry.row}`);
   await ed.be.setFill(ys.name, addr(acc.row, ys.monthCols[m]), null);
+}
+
+// ---------- Salário / adiantamento ----------
+/** Número "base" de uma célula do rodapé: em =3500-G24-G25 é 3500; em valor fixo, o próprio valor. */
+export function footerBase(g: Grid, ys: YearSheet, f: FooterRow, m: number): number | null {
+  if (!f.formulaMonths[m]) return f.amounts[m];
+  const mm = /^=\s*(-?\d+(?:\.\d+)?)/.exec(String(formula(g, f.row, ys.monthCols[m])));
+  return mm ? Number(mm[1]) : null;
+}
+
+export async function setFooterBase(ed: Editor, g: Grid, ys: YearSheet, f: FooterRow, m: number, value: number) {
+  await ed.ensureBackup();
+  const a = addr(f.row, ys.monthCols[m]);
+  if (f.formulaMonths[m]) {
+    const fo = String(formula(g, f.row, ys.monthCols[m]));
+    const mm = /^=\s*(-?\d+(?:\.\d+)?)/.exec(fo);
+    if (!mm) throw new Error('Essa fórmula não começa com um número — edite no Excel.');
+    await ed.be.setFormula(ys.name, a, '=' + value + fo.slice(mm[0].length));
+  } else {
+    await ed.be.setValue(ys.name, a, value, ys.numberFormat || undefined);
+  }
+}
+
+// ---------- Recebíveis ----------
+// Aba "Recebíveis": Ano | Mês | Dia | Descrição | Valor | Situação | Data
+// Situação vazia = a receber; "Recebido" = já recebido (linha ocultada); "Removido" = cancelado (linha ocultada,
+// não entra mais na soma). Nada é apagado.
+export const REC_SHEET = 'Recebíveis';
+export const REC_HEADER = ['Ano', 'Mês', 'Dia', 'Descrição', 'Valor', 'Situação', 'Data'];
+export interface Rec { row: number; year: number; m: number; day: number | null; desc: string; value: number; status: string }
+
+export function parseRecs(g: Grid | undefined): Rec[] {
+  const out: Rec[] = [];
+  if (!g) return out;
+  const at = (r: number, c: number) => g.values[r - g.r0]?.[c - g.c0] ?? '';
+  for (let row = Math.max(2, g.r0); row < g.r0 + g.values.length; row++) {
+    const year = Number(at(row, 1)), mes = Number(at(row, 2));
+    if (!year || !mes) continue;
+    out.push({ row, year, m: mes - 1, day: Number(at(row, 3)) || null, desc: String(at(row, 4) ?? '').trim(),
+      value: Number(at(row, 5)) || 0, status: String(at(row, 6) ?? '').trim() });
+  }
+  return out;
+}
+
+export async function ensureRecSheet(ed: Editor, sheetNames: string[]) {
+  if (sheetNames.includes(REC_SHEET)) return;
+  await ed.be.addSheet(REC_SHEET);
+  await ed.be.setValues(REC_SHEET, 'A1:G1', [REC_HEADER]);
+}
+
+export async function addRecs(ed: Editor, g: Grid | undefined, sheetNames: string[], items: { year: number; m: number; day: number; desc: string; value: number }[]) {
+  await ed.ensureBackup();
+  await ensureRecSheet(ed, sheetNames);
+  const row = nextFreeRow(g);
+  const last = row + items.length - 1;
+  await ed.be.setValues(REC_SHEET, `A${row}:G${last}`, items.map((i) => [i.year, i.m + 1, i.day, i.desc, i.value, '', '']));
+  await ed.be.setNumberFormat(REC_SHEET, `E${row}:E${last}`, MONEY_FMT);
+}
+export const MONEY_FMT = '_-"R$"* #,##0.00_-;-"R$"* #,##0.00_-;_-"R$"* "-"??_-;_-@_-';
+
+export async function setRecStatus(ed: Editor, r: Rec, status: '' | 'Recebido' | 'Removido') {
+  await ed.ensureBackup();
+  await ed.be.setValues(REC_SHEET, `F${r.row}:G${r.row}`, [[status, status ? new Date().toLocaleDateString('pt-BR') : '']]);
+  await ed.be.setRowHidden(REC_SHEET, r.row, status !== '');
+}
+
+export async function editRec(ed: Editor, r: Rec, v: { desc: string; value: number; day: number }) {
+  await ed.ensureBackup();
+  await ed.be.setValues(REC_SHEET, `C${r.row}:E${r.row}`, [[v.day, v.desc, v.value]]);
+}
+
+// ---------- Consignado novo (botão discreto no menu) ----------
+const ROMANS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+export function nextRoman(all: YearSheet[]): string {
+  let max = 0;
+  for (const y of all) for (const c of y.consig) max = Math.max(max, ROMANS.indexOf(c.name.toUpperCase()) + 1);
+  return ROMANS[Math.min(max, ROMANS.length - 1)];
+}
+
+/**
+ * Lança um consignado novo: cria a linha (numeral romano) nas abas necessárias e desconta
+ * o valor do salário (acrescenta "-D12" na fórmula do salário de cada mês com parcela).
+ */
+export async function addConsignado(ed: Editor, sheets: string[], roman: string, value: number, year: number, month: number, n: number,
+                                    progress: (t: string) => void): Promise<{ written: number; missing: string[] }> {
+  await ed.ensureBackup();
+  const byYear = new Map<number, number[]>();
+  for (let i = 0; i < n; i++) {
+    const idx = month + i, y = year + Math.floor(idx / 12);
+    if (!byYear.has(y)) byYear.set(y, []);
+    byYear.get(y)!.push(idx % 12);
+  }
+  let written = 0;
+  const missing: string[] = [];
+  for (const [y, months] of byYear) {
+    const sheet = sheets.find((s) => s.trim() === String(y));
+    if (!sheet) { missing.push(String(y)); continue; }
+    progress(`Gravando ${y}…`);
+    let { ys } = await ed.loadYear(sheet);
+    if (!ys?.sal) { missing.push(String(y)); continue; }
+    let row = ys.consig.find((c) => c.name.toUpperCase() === roman)?.row;
+    if (!row) {
+      row = ys.consig.length ? ys.consig[ys.consig.length - 1].row + 1 : ys.sal.row;
+      await ed.be.insertRow(sheet, row);
+      await ed.be.setValue(sheet, addr(row, ys.nameCol), roman);
+      const first = colLetter(ys.monthCols[0]), lastL = colLetter(ys.monthCols[11]);
+      await ed.be.setFill(sheet, `${first}${row}:${lastL}${row}`, BLACK);
+      const pc = ys.monthCols[11] + 1;
+      await ed.be.setFormula(sheet, addr(row, pc), `=SUM(${first}${row}:${lastL}${row})`);
+      ys = (await ed.loadYear(sheet)).ys!;
+    }
+    const after = await ed.loadYear(sheet);
+    ys = after.ys!;
+    for (const m of months) {
+      const c = ys.monthCols[m], L = colLetter(c), a = addr(row, c);
+      await ed.be.setValue(sheet, a, value, ys.numberFormat || undefined);
+      await ed.be.setFill(sheet, a, null);
+      const sa = addr(ys.sal!.row, c);
+      const fo = String(formula(after.grid, ys.sal!.row, c));
+      const ref = `${L}${row}`;
+      if (isFormula(after.grid, ys.sal!.row, c)) {
+        if (!new RegExp(`\\$?${L}\\$?${row}(?!\\d)`).test(fo)) await ed.be.setFormula(sheet, sa, `${fo}-${ref}`);
+      } else {
+        await ed.be.setFormula(sheet, sa, `=${ys.sal!.amounts[m] ?? 0}-${ref}`);
+      }
+      written++;
+    }
+  }
+  return { written, missing };
 }

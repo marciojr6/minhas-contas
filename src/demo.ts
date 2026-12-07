@@ -34,17 +34,19 @@ function yearSheet(year: number): Sheet {
       if (idx <= meses) set(r, 3 + m, valor);
     }
   });
-  // linha 9 em branco; 10 = TOTAL
+  // linha 9 em branco; 10 = TOTAL; 12-13 consignados; 15 salário, 16 adiant., 17 extras, 18 recebe, 20 saldo
   for (let m = 1; m <= 12; m++) {
     const c = colLetter(3 + m);
     set(10, 3 + m, 0, `=SUM(${c}3:${c}8)`);
     set(12, 3 + m, 210.35); // consignado II
     if (off === 0 && m <= 6) set(13, 3 + m, 95.2); // consignado III termina em junho
-    set(15, 3 + m, 2600 + (off === 0 && m > 6 ? 95.2 : off > 0 ? 95.2 : 0)); // salário líquido
+    set(15, 3 + m, 0, `=2900-${c}12-${c}13`); // salário líquido
     set(16, 3 + m, 700); // adiantamento
-    set(18, 3 + m, 0, `=${c}15+${c}16`);
+    set(17, 3 + m, 0, `=SUMIFS('Recebíveis'!$E:$E,'Recebíveis'!$A:$A,${year},'Recebíveis'!$B:$B,${m},'Recebíveis'!$F:$F,"<>Removido")`);
+    set(18, 3 + m, 0, `=SUM(${c}15:${c}17)`);
     set(20, 3 + m, 0, `=${c}18-${c}10`);
   }
+  set(15, 3, 'Salário'); set(16, 3, 'Adiantamento'); set(17, 3, 'Extras'); set(18, 3, 'Recebe'); set(20, 3, 'Saldo');
   set(12, 3, 'II'); set(13, 3, 'III');
   return s;
 }
@@ -59,11 +61,22 @@ function otherSheets(): Record<string, Sheet> {
   const tot = blank(3, 6);
   t(tot, 2, 2, 'Sai'); t(tot, 2, 4, 'Entra'); t(tot, 2, 6, 'Saldo');
   t(tot, 3, 2, 45000); t(tot, 3, 4, 70000); t(tot, 3, 6, 25000);
-  return { VV: vv, Total: tot };
+  const rec = blank(3, 7);
+  ['Ano', 'Mês', 'Dia', 'Descrição', 'Valor', 'Recebido', 'Recebido em'].forEach((h, i) => t(rec, 1, i + 1, h));
+  [2027, 1, 7, 'Freela site', 350, '', ''].forEach((v, i) => t(rec, 2, i + 1, v));
+  [2027, 2, 12, 'Empréstimo João', 120, '', ''].forEach((v, i) => t(rec, 3, i + 1, v));
+  return { VV: vv, Total: tot, 'Recebíveis': rec };
 }
 
 // avaliador mínimo de fórmulas (SUM e + -) só para a demonstração
+let ALL: Record<string, Sheet> = {};
 function evaluate(s: Sheet, f: string): number {
+  f = f.replace(/SUMIFS\([^)]*?,(\d{4}),[^,]+,(\d+)[^)]*\)/g, (_, y, m) => {
+    const r = ALL['Recebíveis'];
+    let t = 0;
+    r?.values.slice(1).forEach((row) => { if (Number(row[0]) === Number(y) && Number(row[1]) === Number(m) && row[5] !== 'Removido') t += Number(row[4]) || 0; });
+    return String(t);
+  });
   const get = (c: string, r: string) => Number(s.values[Number(r) - 1]?.[colNumber(c) - 1]) || 0;
   let e = f.slice(1).replace(/SUM\(([A-Z]+)(\d+):([A-Z]+)(\d+)\)/g, (_, c1, r1, c2, r2) => {
     let t = 0;
@@ -84,7 +97,9 @@ function recalc(s: Sheet) {
 
 export function demoBackend(): Backend {
   const sheets: Record<string, Sheet> = { '2027': yearSheet(2027), '2028': yearSheet(2028), ...otherSheets() };
-  Object.values(sheets).forEach(recalc);
+  ALL = sheets;
+  const recalcAll = () => Object.values(sheets).forEach(recalc);
+  recalcAll();
   const at = (sheet: string, a: string) => {
     const { row, col } = parseAddress(a);
     const s = sheets[sheet];
@@ -105,7 +120,7 @@ export function demoBackend(): Backend {
     async setValue(sheet, a, v, f) {
       const { s, r, c } = at(sheet, a);
       s.values[r][c] = v; s.formulas[r][c] = v; if (f) s.formats[r][c] = f;
-      recalc(s);
+      recalcAll();
     },
     async setValues(sheet, a, values) {
       const [first] = a.split(':');
@@ -114,16 +129,39 @@ export function demoBackend(): Backend {
         const p = at(sheet, `${colLetter(col + j)}${row + i}`);
         p.s.values[p.r][p.c] = v; p.s.formulas[p.r][p.c] = v;
       }));
+      recalcAll();
+    },
+    async setFormulas(sheet, a, fs) {
+      const { row, col } = parseAddress(a.split(':')[0]);
+      fs.forEach((r, i) => r.forEach((v, j) => {
+        const p = at(sheet, `${colLetter(col + j)}${row + i}`);
+        p.s.formulas[p.r][p.c] = v; p.s.values[p.r][p.c] = typeof v === 'string' && v.startsWith('=') ? 0 : v;
+      }));
+      recalcAll();
+    },
+    async setNumberFormat(sheet, a, format) {
+      const [p1, p2] = a.split(':');
+      const s0 = parseAddress(p1), s1 = parseAddress(p2 ?? p1);
+      for (let r = s0.row; r <= s1.row; r++) for (let c = s0.col; c <= s1.col; c++) { const p = at(sheet, `${colLetter(c)}${r}`); p.s.formats[p.r][p.c] = format; }
+    },
+    async setRowHidden() { /* sem efeito na demonstração */ },
+    async autofit() { /* sem efeito na demonstração */ },
+    async moveSheet(sheet, position) {
+      const keys = Object.keys(sheets).filter((k) => k !== sheet);
+      keys.splice(position, 0, sheet);
+      const copy = { ...sheets };
+      for (const k of Object.keys(sheets)) delete sheets[k];
+      for (const k of keys) sheets[k] = copy[k];
     },
     async addSheet(name) { sheets[name] = blank(1, 1); },
-    async setFormula(sheet, a, f) { const { s, r, c } = at(sheet, a); s.formulas[r][c] = f; recalc(s); },
+    async setFormula(sheet, a, f) { const { s, r, c } = at(sheet, a); s.formulas[r][c] = f; recalcAll(); },
     async clearContents(sheet, a) {
       const [p1, p2] = a.split(':');
       const s0 = parseAddress(p1), s1 = parseAddress(p2 ?? p1);
       for (let r = s0.row; r <= s1.row; r++) for (let c = s0.col; c <= s1.col; c++) {
         const p = at(sheet, `${colLetter(c)}${r}`); p.s.values[p.r][p.c] = ''; p.s.formulas[p.r][p.c] = '';
       }
-      recalc(sheets[sheet]);
+      recalcAll();
     },
     async setFill() { /* a demonstração não guarda cores */ },
     async setColumnHidden() { /* a demonstração não guarda colunas ocultas */ },
@@ -135,8 +173,8 @@ export function demoBackend(): Backend {
       s.formats.splice(row - 1, 0, Array(w).fill(''));
       // como o Excel: referências a linhas >= row descem uma linha
       s.formulas = s.formulas.map((r) => r.map((f) => typeof f === 'string' && f.startsWith('=')
-        ? f.replace(/([A-Z]+)(\d+)/g, (_, c, n) => `${c}${Number(n) >= row ? Number(n) + 1 : n}`) : f));
-      recalc(s);
+        ? f.replace(/(?<![A-Za-z'!$])([A-Z]+)(\d+)(?![\d,])/g, (_, c, n) => `${c}${Number(n) >= row ? Number(n) + 1 : n}`) : f));
+      recalcAll();
     },
     async backup() { return '(demonstração — sem backup)'; },
   };

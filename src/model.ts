@@ -24,6 +24,12 @@ export interface YearSheet {
   totals: (number | null)[];
   consig: Row[];
   footer: FooterRow[];
+  /** linhas do rodapé por papel (achadas pelo nome na coluna C ou pela posição) */
+  sal: FooterRow | null;
+  adi: FooterRow | null;
+  ext: FooterRow | null;
+  rec: FooterRow | null;
+  saldo: FooterRow | null;
   numberFormat: string;
 }
 
@@ -65,6 +71,7 @@ export function parseYear(g: Grid): YearSheet | null {
   const ys: YearSheet = {
     name: g.name, year: Number(g.name.trim()), headerRow, monthCols, nameCol, dayCol,
     accounts: [], totalRow: null, totals: Array(12).fill(null), consig: [], footer: [],
+    sal: null, adi: null, ext: null, rec: null, saldo: null,
     numberFormat: '',
   };
 
@@ -90,12 +97,20 @@ export function parseYear(g: Grid): YearSheet | null {
     }
   }
 
+  // Linhas com nome usam o nome; as sem nome seguem a ordem Salário, Adiantamento, Recebe, Saldo.
   const n = footerRows.length;
+  const unnamed = footerRows.filter((fr) => !fr.name);
   const labels4 = ['Salário', 'Adiantamento', 'Recebe', 'Saldo'];
   ys.footer = footerRows.map((fr, i) => ({
     ...fr,
-    label: n === 4 ? labels4[i] : i === n - 1 ? 'Saldo' : fr.name || `Linha ${fr.row}`,
+    label: fr.name || (unnamed.length === 4 ? labels4[unnamed.indexOf(fr)] : i === n - 1 ? 'Saldo' : `Linha ${fr.row}`),
   }));
+  const role = (re: RegExp) => ys.footer.find((f) => re.test(f.label)) ?? null;
+  ys.sal = role(/^sal[aá]rio/i);
+  ys.adi = role(/^adiant/i);
+  ys.ext = role(/^extra/i);
+  ys.rec = role(/^recebe/i);
+  ys.saldo = role(/^saldo/i) ?? ys.footer[n - 1] ?? null;
 
   // formato de moeda usado pelas contas (para gravar novos valores com a mesma cara)
   outer: for (const a of ys.accounts)
@@ -116,8 +131,8 @@ export function summary(ys: YearSheet, m: number): MonthSummary {
   const sumAcc = ys.accounts.reduce((s, a) => s + (a.amounts[m] ?? 0), 0);
   const pagar = ys.totals[m] ?? sumAcc;
   const f = ys.footer;
-  const saldo = f.length ? f[f.length - 1].amounts[m] : null;
-  const receber = f.length >= 2 ? f[f.length - 2].amounts[m] : null;
+  const saldo = ys.saldo ? ys.saldo.amounts[m] : null;
+  const receber = ys.rec ? ys.rec.amounts[m] : f.length >= 2 ? f[f.length - 2].amounts[m] : null;
   const consignados = ys.consig.reduce((s, c) => s + (c.amounts[m] ?? 0), 0);
   return { pagar, receber, saldo, consignados };
 }
