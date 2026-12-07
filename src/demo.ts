@@ -107,8 +107,24 @@ export function demoBackend(): Backend {
       s.values[r][c] = v; s.formulas[r][c] = v; if (f) s.formats[r][c] = f;
       recalc(s);
     },
+    async setValues(sheet, a, values) {
+      const [first] = a.split(':');
+      const { row, col } = parseAddress(first);
+      values.forEach((r, i) => r.forEach((v, j) => {
+        const p = at(sheet, `${colLetter(col + j)}${row + i}`);
+        p.s.values[p.r][p.c] = v; p.s.formulas[p.r][p.c] = v;
+      }));
+    },
+    async addSheet(name) { sheets[name] = blank(1, 1); },
     async setFormula(sheet, a, f) { const { s, r, c } = at(sheet, a); s.formulas[r][c] = f; recalc(s); },
-    async clearContents(sheet, a) { const { s, r, c } = at(sheet, a); s.values[r][c] = ''; s.formulas[r][c] = ''; recalc(s); },
+    async clearContents(sheet, a) {
+      const [p1, p2] = a.split(':');
+      const s0 = parseAddress(p1), s1 = parseAddress(p2 ?? p1);
+      for (let r = s0.row; r <= s1.row; r++) for (let c = s0.col; c <= s1.col; c++) {
+        const p = at(sheet, `${colLetter(c)}${r}`); p.s.values[p.r][p.c] = ''; p.s.formulas[p.r][p.c] = '';
+      }
+      recalc(sheets[sheet]);
+    },
     async setFill() { /* a demonstração não guarda cores */ },
     async insertRow(sheet, row) {
       const s = sheets[sheet];

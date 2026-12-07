@@ -91,7 +91,7 @@ export function parseYear(g: Grid): YearSheet | null {
   }
 
   const n = footerRows.length;
-  const labels4 = ['Salário (já sem consignados)', 'Adiantamento (dia 20)', 'Total a receber', 'Saldo'];
+  const labels4 = ['Salário', 'Adiantamento', 'Recebe', 'Saldo'];
   ys.footer = footerRows.map((fr, i) => ({
     ...fr,
     label: n === 4 ? labels4[i] : i === n - 1 ? 'Saldo' : fr.name || `Linha ${fr.row}`,

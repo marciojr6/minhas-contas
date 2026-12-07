@@ -15,7 +15,7 @@ export class Editor {
   lastBackup = '';
   constructor(public be: Backend, private onLog: (msg: string) => void) {}
 
-  private async ensureBackup() {
+  async ensureBackup() {
     if (this.backedUp || this.be.kind === 'demo') return;
     this.lastBackup = await this.be.backup();
     this.backedUp = true;
@@ -148,4 +148,50 @@ export class Editor {
     }
     return cleared;
   }
+}
+
+// ---------- "Conta paga" ----------
+// Os pagamentos ficam numa aba própria do app ("Pagos": Ano | Mês | Conta | Valor | Pago em),
+// e a célula da conta na aba do ano fica verde-clara para aparecer também no Excel.
+export const PAID_SHEET = 'Pagos';
+const PAID_GREEN = '#C6EFCE';
+
+export interface PaidEntry { row: number; year: number; m: number; name: string }
+export const paidKey = (year: number, m: number, name: string) => `${year}|${m}|${name.trim().toLowerCase()}`;
+
+/** Lê a aba Pagos (colunas A..E). */
+export function parsePaid(g: Grid | undefined): Map<string, PaidEntry> {
+  const map = new Map<string, PaidEntry>();
+  if (!g) return map;
+  const at = (r: number, c: number) => g.values[r - g.r0]?.[c - g.c0] ?? '';
+  for (let row = Math.max(2, g.r0); row < g.r0 + g.values.length; row++) {
+    const year = Number(at(row, 1)), mes = Number(at(row, 2)), name = String(at(row, 3) ?? '').trim();
+    if (!year || !mes || !name) continue;
+    map.set(paidKey(year, mes - 1, name), { row, year, m: mes - 1, name });
+  }
+  return map;
+}
+
+function nextFreeRow(g: Grid | undefined): number {
+  if (!g) return 2;
+  let last = 1;
+  g.values.forEach((r, i) => { if (r.some((v) => v !== '' && v !== null)) last = Math.max(last, g.r0 + i); });
+  return last + 1;
+}
+
+export async function markPaid(ed: Editor, ys: YearSheet, acc: Account, m: number, paidGrid: Grid | undefined, sheetNames: string[]) {
+  await ed.ensureBackup();
+  if (!sheetNames.includes(PAID_SHEET)) {
+    await ed.be.addSheet(PAID_SHEET);
+    await ed.be.setValues(PAID_SHEET, 'A1:E1', [['Ano', 'Mês', 'Conta', 'Valor', 'Pago em']]);
+  }
+  const row = nextFreeRow(paidGrid);
+  await ed.be.setValues(PAID_SHEET, `A${row}:E${row}`, [[ys.year, m + 1, acc.name, acc.amounts[m] ?? 0, new Date().toLocaleDateString('pt-BR')]]);
+  await ed.be.setFill(ys.name, addr(acc.row, ys.monthCols[m]), PAID_GREEN);
+}
+
+export async function unmarkPaid(ed: Editor, ys: YearSheet, acc: Account, m: number, entry: PaidEntry) {
+  await ed.ensureBackup();
+  await ed.be.clearContents(PAID_SHEET, `A${entry.row}:E${entry.row}`);
+  await ed.be.setFill(ys.name, addr(acc.row, ys.monthCols[m]), null);
 }

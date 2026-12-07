@@ -98,6 +98,12 @@ export function graphBackend(f: FileRef): Backend {
       if (numberFormat) body.numberFormat = [[numberFormat]];
       await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify(body) });
     },
+    async setValues(sheet, a, values) {
+      await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify({ values }) });
+    },
+    async addSheet(name) {
+      await api(`${base}/workbook/worksheets/add`, { method: 'POST', body: JSON.stringify({ name }) });
+    },
     async setFormula(sheet, a, f) {
       await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify({ formulas: [[f]] }) });
     },

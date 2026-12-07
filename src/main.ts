@@ -5,7 +5,7 @@ import { initAuth, login, logout, forgetAccount, searchFiles, graphBackend, File
 import { CLIENT_ID, ALLOWED_ACCOUNT_HASHES, accountHash } from './config';
 import { Grid } from './grid';
 import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Account } from './model';
-import { Editor, Change } from './ops';
+import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid } from './ops';
 
 // ---------- estado ----------
 const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode' };
@@ -18,6 +18,8 @@ const years = new Map<string, YearSheet>();
 let view: 'mes' | 'ano' | 'outras' = 'mes';
 let cur = { year: new Date().getFullYear(), m: new Date().getMonth() };
 let otherSel = '';
+let paid = new Map<string, PaidEntry>();
+const isPaid = (y: number, m: number, name: string) => paid.has(paidKey(y, m, name));
 
 const $app = document.getElementById('app')!;
 const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -129,14 +131,29 @@ async function loadAll() {
     grids.set(n, g);
     if (isYearSheet(n)) { const ys = parseYear(g); if (ys) years.set(n, ys); }
   }));
-  if (!otherSel) otherSel = sheetNames.find((n) => !years.has(n)) ?? '';
+  paid = parsePaid(grids.get(PAID_SHEET));
+  if (!otherSel) otherSel = sheetNames.find((n) => !years.has(n) && n !== PAID_SHEET) ?? '';
 }
 
 async function reloadSheet(name: string) {
+  if (!sheetNames.includes(name)) sheetNames = await be!.listSheets();
   const g = await be!.loadSheet(name);
   grids.set(name, g);
   if (isYearSheet(name)) { const ys = parseYear(g); if (ys) years.set(name, ys); }
+  if (name === PAID_SHEET) paid = parsePaid(g);
 }
+
+const ICON = {
+  cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>',
+  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
+  more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>',
+  check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  edit: '<svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg>',
+  chev: '<svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>',
+  undo: '<svg viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg>',
+};
 
 function pickInitialMonth() {
   const ys = [...years.keys()].map(Number).sort();
@@ -154,18 +171,18 @@ function render() {
   const ys = yearSheet();
   $app.innerHTML = `
   <header class="top">
-    <div><b>Minhas Contas</b><small>${esc(be!.fileName)}${be!.kind === 'demo' ? ' · <span class="tag">demo</span>' : ''}</small></div>
+    <b class="brand"><span class="mini">R$</span>Minhas Contas${be!.kind === 'demo' ? ' <span class="tag">demo</span>' : ''}</b>
     <div class="row">
-      <button id="refresh" class="icon" title="Atualizar">⟳</button>
-      <button id="menu" class="icon" title="Opções">⋮</button>
+      <button id="refresh" class="icon" title="Atualizar">${ICON.refresh}</button>
+      <button id="menu" class="icon" title="Opções">${ICON.more}</button>
     </div>
   </header>
   <main id="main">${view === 'mes' ? monthView(ys) : view === 'ano' ? yearView(ys) : otherView()}</main>
-  ${view !== 'outras' ? '<button id="add" class="fab" title="Incluir conta">＋</button>' : ''}
+  ${view !== 'outras' ? '<button id="add" class="fab" title="Nova conta">+</button>' : ''}
   <nav class="tabs">
-    <button data-v="mes" class="${view === 'mes' ? 'on' : ''}">📅<span>Mês</span></button>
-    <button data-v="ano" class="${view === 'ano' ? 'on' : ''}">📊<span>Ano</span></button>
-    <button data-v="outras" class="${view === 'outras' ? 'on' : ''}">📁<span>Outras abas</span></button>
+    <button data-v="mes" class="${view === 'mes' ? 'on' : ''}">${ICON.cal}<span>Mês</span></button>
+    <button data-v="ano" class="${view === 'ano' ? 'on' : ''}">${ICON.grid}<span>Ano</span></button>
+    <button data-v="outras" class="${view === 'outras' ? 'on' : ''}">${ICON.folder}<span>Outras</span></button>
   </nav>`;
   $app.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.onclick = () => { view = b.dataset.v as any; render(); });
   $app.querySelector<HTMLButtonElement>('#refresh')!.onclick = async () => { await guard('Atualizando…', loadAll); render(); toast('Planilha atualizada.'); };
@@ -219,33 +236,41 @@ function monthView(ys: YearSheet | undefined): string {
   if (!ys) return `<p class="empty">Nenhuma aba de ano encontrada nesta planilha.</p>`;
   const m = cur.m;
   const s = summary(ys, m);
-  const contas = ys.accounts.filter((a) => a.amounts[m] !== null).sort((a, b) => (a.day ?? 99) - (b.day ?? 99));
+  const comValor = ys.accounts.filter((a) => a.amounts[m] !== null).sort((a, b) => (a.day ?? 99) - (b.day ?? 99));
+  const pagas = comValor.filter((a) => isPaid(ys.year, m, a.name));
+  const abertas = comValor.filter((a) => !isPaid(ys.year, m, a.name));
+  const falta = abertas.reduce((t, a) => t + (a.amounts[m] ?? 0), 0);
+  const pago = pagas.reduce((t, a) => t + (a.amounts[m] ?? 0), 0);
+  const pct = s.pagar > 0 ? Math.min(100, Math.round((pago / s.pagar) * 100)) : 0;
   const sem = ys.accounts.filter((a) => a.amounts[m] === null);
-  const saldoCls = s.saldo === null ? '' : s.saldo < 0 ? 'neg' : 'pos';
-  return `${monthNav()}
-  <section class="cards">
-    <div class="kpi out"><small>A pagar</small><b>${money(s.pagar)}</b><span>${contas.length} contas</span></div>
-    <div class="kpi in"><small>A receber</small><b>${money(s.receber)}</b><span>salário + adiantamento</span></div>
-    <div class="kpi saldo ${saldoCls}"><small>Saldo do mês</small><b>${money(s.saldo)}</b><span>${s.saldo !== null && s.saldo < 0 ? 'falta dinheiro' : 'sobra'}</span></div>
-  </section>
-  <h3 class="sec">Contas do mês</h3>
-  <ul class="bills">${contas.map((a) => {
+  const neg = (s.saldo ?? 0) < 0;
+  const row = (a: Account, cls = '') => {
     const d = dueInfo(a.day);
-    return `<li class="bill ${d.cls}" data-row="${a.row}">
-      <span class="day">${a.day ?? '–'}</span>
+    return `<li class="bill ${cls} ${d.cls}" data-row="${a.row}">
+      <span class="day"><small>dia</small>${a.day ?? '–'}</span>
       <span class="nm">${esc(a.name)}${d.txt ? `<em>${d.txt}</em>` : ''}</span>
-      <b>${money(a.amounts[m])}</b></li>`;
-  }).join('') || '<li class="empty">Nenhuma conta neste mês.</li>'}</ul>
-  ${ys.consig.length ? `<h3 class="sec">Consignados (descontados do salário)</h3>
-  <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill"><span class="day r">${esc(c.name)}</span><span class="nm">Consignado ${esc(c.name)}</span><b>${money(c.amounts[m])}</b></li>`).join('')}
-    <li class="bill tot"><span class="day"></span><span class="nm">Total descontado</span><b>${money(s.consignados)}</b></li></ul>` : ''}
-  <h3 class="sec">Recebimentos e saldo</h3>
-  <ul class="bills small">${ys.footer.map((f, i) => `<li class="bill foot ${f.formulaMonths[m] ? '' : 'editable'}" data-foot="${i}">
-      <span class="day">${f.formulaMonths[m] ? 'ƒ' : '✎'}</span><span class="nm">${esc(f.label)}</span>
-      <b class="${i === ys.footer.length - 1 && (f.amounts[m] ?? 0) < 0 ? 'negt' : ''}">${money(f.amounts[m])}</b></li>`).join('')}</ul>
-  ${sem.length ? `<details class="sem"><summary>${sem.length} conta(s) sem parcela neste mês</summary>
-    <ul class="bills small">${sem.map((a) => `<li class="bill muted" data-row="${a.row}"><span class="day">${a.day ?? '–'}</span><span class="nm">${esc(a.name)}</span><b>—</b></li>`).join('')}</ul></details>` : ''}
-  <p class="hint center">ƒ = calculado pela fórmula da planilha · ✎ = toque para editar</p>`;
+      <b>${money(a.amounts[m])}</b><i class="chev">${ICON.chev}</i></li>`;
+  };
+  return `${monthNav()}
+  <section class="hero ${neg ? 'neg' : 'pos'}">
+    <small>Saldo do mês</small>
+    <strong>${money(s.saldo)}</strong>
+    <div class="hero-row"><span>Recebe <b>${money(s.receber)}</b></span><span>Contas <b>${money(s.pagar)}</b></span></div>
+    <div class="bar"><i style="width:${pct}%"></i></div>
+    <div class="hero-row sm"><span>Pago ${money(pago)}</span><span>${pct}%</span></div>
+  </section>
+  <div class="sec-h"><h3>A pagar</h3><span>${abertas.length ? money(falta) : ''}</span></div>
+  <ul class="bills">${abertas.map((a) => row(a)).join('') || `<li class="done">${ICON.check}<span>Tudo pago neste mês</span></li>`}</ul>
+  ${ys.consig.length ? `<details class="fold"><summary><span>Consignados</span><b>${money(s.consignados)}</b></summary>
+    <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span><b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
+  <details class="fold" open><summary><span>Resumo</span></summary>
+  <ul class="bills small">${ys.footer.map((f, i) => `<li class="bill foot ${f.formulaMonths[m] ? 'static' : 'editable'}" data-foot="${i}">
+      <span class="nm">${esc(f.label)}</span>
+      <b class="${i === ys.footer.length - 1 && (f.amounts[m] ?? 0) < 0 ? 'negt' : ''}">${money(f.amounts[m])}</b>${f.formulaMonths[m] ? '' : `<i class="chev">${ICON.edit}</i>`}</li>`).join('')}</ul></details>
+  ${pagas.length ? `<details class="fold"><summary><span>Pagas (${pagas.length})</span><b>${money(pago)}</b></summary>
+    <ul class="bills small">${pagas.map((a) => row(a, 'paid')).join('')}</ul></details>` : ''}
+  ${sem.length ? `<details class="fold"><summary><span>Sem parcela (${sem.length})</span></summary>
+    <ul class="bills small">${sem.map((a) => `<li class="bill muted" data-row="${a.row}"><span class="nm">${esc(a.name)}</span><b>—</b></li>`).join('')}</ul></details>` : ''}`;
 }
 
 function yearView(ys: YearSheet | undefined): string {
@@ -256,12 +281,12 @@ function yearView(ys: YearSheet | undefined): string {
     <thead><tr><th class="stick">Conta</th>${MES_CURTO.map((m, i) => `<th class="${i === cur.m ? 'cur' : ''}">${m}</th>`).join('')}</tr></thead>
     <tbody>
     ${ys.accounts.map((a) => `<tr><th class="stick"><span class="d">${a.day ?? ''}</span>${esc(a.name)}</th>${a.amounts.map((v, m) =>
-      `<td data-row="${a.row}" data-m="${m}" class="${v === null ? 'off' : ''} ${m === cur.m ? 'cur' : ''}">${v === null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`).join('')}</tr>`).join('')}
+      `<td data-row="${a.row}" data-m="${m}" class="${v === null ? 'off' : isPaid(ys.year, m, a.name) ? 'paid' : ''} ${m === cur.m ? 'cur' : ''}">${v === null ? '' : v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>`).join('')}</tr>`).join('')}
     <tr class="total"><th class="stick">Total</th>${ys.totals.map((v) => `<td>${money(v)}</td>`).join('')}</tr>
     ${ys.consig.map((c) => `<tr class="cons"><th class="stick">Consig. ${esc(c.name)}</th>${c.amounts.map((v) => `<td>${v === null ? '' : money(v)}</td>`).join('')}</tr>`).join('')}
     ${ys.footer.map((f, i) => `<tr class="${i === ys.footer.length - 1 ? 'saldo' : 'cons'}"><th class="stick">${esc(f.label)}</th>${f.amounts.map((v) => `<td class="${(v ?? 0) < 0 ? 'negt' : ''}">${money(v)}</td>`).join('')}</tr>`).join('')}
     </tbody></table></div>
-  <p class="hint center">Toque numa célula para editar. Células escuras = sem parcela no mês.</p>`;
+  <p class="hint center">Verde = paga · escura = sem parcela</p>`;
 }
 
 function cellText(v: unknown, f: unknown): string {
@@ -300,11 +325,12 @@ function bindView(ys: YearSheet | undefined) {
   if (!ys) return;
   $app.querySelectorAll<HTMLElement>('li.bill[data-row]').forEach((li) => li.onclick = () => {
     const acc = ys.accounts.find((a) => a.row === Number(li.dataset.row));
-    if (acc) editDialog(ys, acc, cur.m);
+    if (acc) (acc.amounts[cur.m] === null ? editDialog(ys, acc, cur.m) : actionSheet(ys, acc, cur.m));
   });
   $app.querySelectorAll<HTMLElement>('td[data-row]').forEach((td) => td.onclick = () => {
     const acc = ys.accounts.find((a) => a.row === Number(td.dataset.row));
-    if (acc) editDialog(ys, acc, Number(td.dataset.m));
+    const m = Number(td.dataset.m);
+    if (acc) (acc.amounts[m] === null ? editDialog(ys, acc, m) : actionSheet(ys, acc, m));
   });
   $app.querySelectorAll<HTMLElement>('li.foot.editable').forEach((li) => li.onclick = () => footDialog(ys, Number(li.dataset.foot), cur.m));
 }
@@ -316,20 +342,49 @@ async function afterWrite(sheets: string[], change?: Change, msg = 'Salvo na pla
   toast(msg, change ? { label: 'Desfazer', run: () => guard('Desfazendo…', async () => { await ed.undo(change); await reloadSheet(change.sheet); render(); toast('Alteração desfeita.'); }) } : undefined);
 }
 
+function actionSheet(ys: YearSheet, acc: Account, m: number) {
+  const entry = paid.get(paidKey(ys.year, m, acc.name));
+  const d = modal(`
+    <div class="sheet-h"><h3>${esc(acc.name)}</h3><p>${MES_CURTO[m]}/${ys.year} · dia ${acc.day ?? '–'}</p><strong>${money(acc.amounts[m])}</strong></div>
+    <div class="actions-big">
+      ${entry
+        ? `<button value="unpay" class="act">${ICON.undo}<span>Desmarcar paga</span></button>`
+        : `<button value="pay" class="act pay">${ICON.check}<span>Conta paga</span></button>`}
+      <button value="edit" class="act">${ICON.edit}<span>Editar</span></button>
+    </div>
+    <button value="x" class="ghost wide">Fechar</button>`);
+  d.addEventListener('close', async () => {
+    if (d.returnValue === 'pay') {
+      await guard('Marcando como paga…', async () => {
+        await markPaid(ed, ys, acc, m, grids.get(PAID_SHEET), sheetNames);
+        await afterWrite([PAID_SHEET, ys.name], undefined, `${acc.name}: paga ✓`);
+      });
+    } else if (d.returnValue === 'unpay' && entry) {
+      await guard('Desmarcando…', async () => {
+        await unmarkPaid(ed, ys, acc, m, entry);
+        await afterWrite([PAID_SHEET, ys.name], undefined, `${acc.name}: voltou para "A pagar"`);
+      });
+    } else if (d.returnValue === 'edit') editDialog(ys, acc, m);
+  });
+}
+
 function editDialog(ys: YearSheet, acc: Account, m: number) {
   const v = acc.amounts[m];
   const locked = acc.formulaMonths[m];
   const d = modal(`
-    <h3>${esc(acc.name)}</h3>
-    <p class="hint">${MESES[m]} de ${ys.year} · aba ${esc(ys.name)}</p>
-    ${locked ? '<p class="note">Este valor vem de uma fórmula na planilha. Para não quebrar nada, edite no Excel.</p>' : ''}
-    <label>Valor da parcela<input id="v" inputmode="decimal" placeholder="0,00" value="${moneyInput(v)}" ${locked ? 'disabled' : ''}></label>
-    <label>Dia de vencimento (vale para o ano todo nesta aba)<input id="day" type="number" min="1" max="31" value="${acc.day ?? ''}" ${acc.dayIsFormula ? 'disabled' : ''}></label>
+    <div class="sheet-h"><h3>Editar · ${esc(acc.name)}</h3><p>${MES_CURTO[m]}/${ys.year}</p></div>
+    ${locked ? '<p class="note">Valor com fórmula — edite no Excel.</p>' : ''}
+    <div class="row2">
+      <label>Valor<input id="v" inputmode="decimal" placeholder="0,00" value="${moneyInput(v)}" ${locked ? 'disabled' : ''}></label>
+      <label>Dia<input id="day" type="number" min="1" max="31" value="${acc.day ?? ''}" ${acc.dayIsFormula ? 'disabled' : ''}></label>
+    </div>
     <div class="stack">
-      <button value="save" class="primary" ${locked ? 'disabled' : ''}>Salvar</button>
-      ${v !== null && !locked ? '<button value="clear" class="ghost">Tirar a parcela deste mês</button>' : ''}
-      <button value="end" class="ghost danger-t">Encerrar conta a partir deste mês…</button>
+      <button value="save" class="primary">Salvar</button>
       <button value="x" class="ghost">Cancelar</button>
+    </div>
+    <div class="links">
+      ${v !== null && !locked ? '<button value="clear" class="link">Remover deste mês</button>' : ''}
+      <button value="end" class="link danger-t">Encerrar conta</button>
     </div>`);
   const inp = d.querySelector<HTMLInputElement>('#v')!;
   setTimeout(() => !locked && inp.select(), 50);
@@ -347,16 +402,16 @@ function editDialog(ys: YearSheet, acc: Account, m: number) {
     } else if (act === 'clear') {
       await guard('Salvando…', async () => {
         const change = await ed.setAmount(ys, acc.row, m, null, v, locked);
-        await afterWrite([ys.name], change, `Parcela de ${MESES[m].toLowerCase()} removida.`);
+        await afterWrite([ys.name], change, `Removida de ${MES_CURTO[m]}/${ys.year}.`);
       });
     } else if (act === 'end') {
-      const ok = await confirmBox(`Limpar <b>${esc(acc.name)}</b> de <b>${MESES[m]} ${ys.year}</b> em diante, em todas as abas de ano?<br><br>A linha da conta continua na planilha (nada é excluído), só os valores desses meses ficam vazios/pretos. Um backup é feito antes.`, 'Encerrar', true);
+      const ok = await confirmBox(`Encerrar <b>${esc(acc.name)}</b> a partir de <b>${MES_CURTO[m]}/${ys.year}</b>?<br><br>Os meses seguintes ficam vazios. A linha continua na planilha.`, 'Encerrar', true);
       if (!ok) return;
       await guard('Encerrando…', async () => {
         const n = await ed.endAccount(acc.name, ys.year, m, sheetNames, (t) => busy(t));
         await Promise.all([...years.keys()].map(reloadSheet));
         render();
-        toast(`${n} parcela(s) limpas.`);
+        toast(`Conta encerrada (${n} meses).`);
       });
     }
   });
@@ -383,20 +438,20 @@ function addDialog() {
   const ylist = [...years.values()].map((y) => y.year).sort();
   const lastY = ylist[ylist.length - 1];
   const d = modal(`
-    <h3>Incluir conta / parcelas</h3>
+    <div class="sheet-h"><h3>Nova conta</h3></div>
     <label>Nome<input id="n" list="names" required placeholder="ex.: Mercado Livre" autocomplete="off"></label>
     <datalist id="names">${names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
     <div class="row2">
-      <label>Valor da parcela<input id="v" inputmode="decimal" required placeholder="0,00"></label>
-      <label>Dia do vencimento<input id="day" type="number" min="1" max="31" required></label>
+      <label>Valor<input id="v" inputmode="decimal" required placeholder="0,00"></label>
+      <label>Dia<input id="day" type="number" min="1" max="31" required></label>
     </div>
     <div class="row2">
-      <label>Primeira parcela<input id="ini" type="month" value="${cur.year}-${String(cur.m + 1).padStart(2, '0')}" min="${ylist[0]}-01" max="${lastY}-12"></label>
-      <label>Nº de parcelas<input id="qt" type="number" min="1" max="600" value="1"></label>
+      <label>Início<input id="ini" type="month" value="${cur.year}-${String(cur.m + 1).padStart(2, '0')}" min="${ylist[0]}-01" max="${lastY}-12"></label>
+      <label>Parcelas<input id="qt" type="number" min="1" max="600" value="1"></label>
     </div>
-    <label class="check"><input id="ate" type="checkbox"> Repetir até o fim da planilha (dez/${lastY})</label>
+    <label class="check"><input id="ate" type="checkbox"> Até o fim (dez/${lastY})</label>
     <p id="prev" class="note"></p>
-    <div class="stack"><button value="save" class="primary">Gravar na planilha</button><button value="x" class="ghost">Cancelar</button></div>`);
+    <div class="stack"><button value="save" class="primary">Salvar</button><button value="x" class="ghost">Cancelar</button></div>`);
   const $ = (id: string) => d.querySelector<HTMLInputElement>('#' + id)!;
   const calc = () => {
     const [y, mo] = $('ini').value.split('-').map(Number);
@@ -409,7 +464,7 @@ function addDialog() {
     const nm = $('n').value.trim();
     const exists = names.some((x) => x.toLowerCase() === nm.toLowerCase());
     const beyond = ey > lastY ? `<br>⚠️ A planilha só vai até ${lastY}; parcelas depois disso <b>não</b> serão gravadas (crie a aba ${lastY + 1} no Excel primeiro).` : '';
-    $('prev').innerHTML = nm && v ? `${n}× ${money(v)} de ${MES_CURTO[mo - 1]}/${y} a ${MES_CURTO[em]}/${ey}. ${exists ? 'Conta já existe: valores serão gravados na linha dela.' : 'Conta nova: será criada uma linha nova abaixo da última conta.'}${beyond}` : 'Preencha nome e valor para ver o resumo.';
+    $('prev').innerHTML = nm && v ? `${n}× ${money(v)} de ${MES_CURTO[mo - 1]}/${y} a ${MES_CURTO[em]}/${ey}. ${exists ? 'Conta existente.' : 'Conta nova.'}${beyond}` : 'Preencha nome e valor.';
     if (exists && !$('day').value) {
       const a = [...years.values()].flatMap((y) => y.accounts).find((a) => a.name.toLowerCase() === nm.toLowerCase());
       if (a?.day) $('day').value = String(a.day);
@@ -431,7 +486,7 @@ function addDialog() {
       const r = await ed.addInstallments({ name: nm, day, value: v!, year: y, month: mo - 1, n, sheets: sheetNames }, (t) => busy(t));
       await loadAll();
       render();
-      toast(`${r.written} parcela(s) gravadas.${r.missing.length ? ` Abas inexistentes: ${r.missing.join(', ')}.` : ''}`, undefined, 8000);
+      toast(`${r.written} parcela(s) salvas.${r.missing.length ? ` Sem aba: ${r.missing.join(', ')}.` : ''}`, undefined, 8000);
     });
   });
 }

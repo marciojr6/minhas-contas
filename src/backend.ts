@@ -7,6 +7,10 @@ export interface Backend {
   listSheets(): Promise<string[]>;
   loadSheet(name: string): Promise<Grid>;
   setValue(sheet: string, address: string, value: number | string, numberFormat?: string): Promise<void>;
+  /** Grava um bloco retangular de valores (ex.: A5:E5). */
+  setValues(sheet: string, address: string, values: (string | number)[][]): Promise<void>;
+  /** Cria uma aba nova no fim da planilha (não mexe nas outras). */
+  addSheet(name: string): Promise<void>;
   setFormula(sheet: string, address: string, formula: string): Promise<void>;
   clearContents(sheet: string, address: string): Promise<void>;
   /** color null = sem preenchimento */
