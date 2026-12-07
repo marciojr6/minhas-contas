@@ -126,6 +126,7 @@ export function demoBackend(): Backend {
       recalc(sheets[sheet]);
     },
     async setFill() { /* a demonstração não guarda cores */ },
+    async setColumnHidden() { /* a demonstração não guarda colunas ocultas */ },
     async insertRow(sheet, row) {
       const s = sheets[sheet];
       const w = Math.max(...s.values.map((r) => r.length));

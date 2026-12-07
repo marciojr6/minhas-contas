@@ -114,6 +114,9 @@ export function graphBackend(f: FileRef): Backend {
       if (color) await api(`${rg(sheet, a)}/format/fill`, { method: 'PATCH', body: JSON.stringify({ color }) });
       else await api(`${rg(sheet, a)}/format/fill/clear`, { method: 'POST', body: '{}' });
     },
+    async setColumnHidden(sheet, col, hidden) {
+      await api(`${rg(sheet, `${col}:${col}`)}/format`, { method: 'PATCH', body: JSON.stringify({ columnHidden: hidden }) });
+    },
     async insertRow(sheet, row) {
       await api(`${rg(sheet, `${row}:${row}`)}/insert`, { method: 'POST', body: JSON.stringify({ shift: 'Down' }) });
     },

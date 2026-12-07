@@ -3,7 +3,7 @@ import { Backend } from './backend';
 import { demoBackend } from './demo';
 import { initAuth, login, logout, forgetAccount, searchFiles, graphBackend, FileRef } from './graph';
 import { CLIENT_ID, ALLOWED_ACCOUNT_HASHES, accountHash } from './config';
-import { Grid } from './grid';
+import { Grid, colLetter } from './grid';
 import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Account } from './model';
 import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid } from './ops';
 
@@ -162,6 +162,38 @@ function pickInitialMonth() {
   if (years.has(String(now.getFullYear()))) cur = { year: now.getFullYear(), m: now.getMonth() };
   else if (ys[0] > now.getFullYear()) cur = { year: ys[0], m: 0 };
   else cur = { year: ys[ys.length - 1], m: 11 };
+  skipQuitado(1);
+}
+
+// ---------- meses quitados (todas as contas pagas) ----------
+let showQuitado = ''; // mês quitado aberto pelo menu (fica visível até sair dele)
+const mKey = (y: number, m: number) => `${y}-${m}`;
+function isQuitado(y: number, m: number): boolean {
+  const ys = yearSheet(y);
+  if (!ys) return false;
+  const c = ys.accounts.filter((a) => a.amounts[m] !== null);
+  return c.length > 0 && c.every((a) => isPaid(y, m, a.name));
+}
+function allMonths() {
+  return [...years.values()].map((y) => y.year).sort().flatMap((y) => Array.from({ length: 12 }, (_, m) => ({ year: y, m })));
+}
+function visibleMonths() {
+  return allMonths().filter((x) => !isQuitado(x.year, x.m) || mKey(x.year, x.m) === showQuitado);
+}
+/** Se o mês atual estiver quitado (e não foi aberto pelo menu), anda para o próximo visível na direção dir. */
+function skipQuitado(dir: 1 | -1) {
+  if (!isQuitado(cur.year, cur.m) || mKey(cur.year, cur.m) === showQuitado) return;
+  const all = allMonths();
+  let i = all.findIndex((x) => x.year === cur.year && x.m === cur.m);
+  while (i >= 0 && i < all.length && isQuitado(all[i].year, all[i].m)) i += dir;
+  if (i < 0 || i >= all.length) { i = all.findIndex((x) => !isQuitado(x.year, x.m)); }
+  if (i >= 0) cur = { ...all[i] };
+}
+function stepMonth(dir: 1 | -1) {
+  const vis = visibleMonths();
+  const i = vis.findIndex((x) => x.year === cur.year && x.m === cur.m);
+  const n = vis[i + dir];
+  if (n) { if (mKey(cur.year, cur.m) === showQuitado) showQuitado = ''; cur = { ...n }; render(); }
 }
 
 const yearSheet = (y = cur.year) => years.get(String(y)) ?? [...years.values()].find((v) => v.year === y);
@@ -195,11 +227,13 @@ function menu() {
   const d = modal(`<h3>Opções</h3>
     <p class="hint">Arquivo: <b>${esc(be!.fileName)}</b>${ed.lastBackup ? `<br>Último backup: ${esc(ed.lastBackup)}` : ''}</p>
     <div class="stack">
+      ${allMonths().filter((x) => isQuitado(x.year, x.m)).map((x) => `<button value="q:${x.year}:${x.m}" class="ghost">✓ ${MES_CURTO[x.m]}/${x.year} (quitado)</button>`).join('')}
       ${be!.kind === 'graph' ? '<button value="file" class="ghost">Trocar de planilha</button>' : ''}
       <button value="out" class="ghost">${be!.kind === 'demo' ? 'Sair da demonstração' : 'Sair da conta Microsoft'}</button>
       <button value="x" class="primary">Fechar</button>
     </div>`);
   d.addEventListener('close', () => {
+    if (d.returnValue.startsWith('q:')) { const [, y, mm] = d.returnValue.split(':').map(Number); cur = { year: y, m: mm }; showQuitado = mKey(y, mm); view = 'mes'; render(); }
     if (d.returnValue === 'file') { localStorage.removeItem(LS.file); start(); }
     if (d.returnValue === 'out') {
       if (be!.kind === 'demo') { localStorage.removeItem(LS.mode); be = null; start(); }
@@ -209,10 +243,10 @@ function menu() {
 }
 
 function monthNav() {
-  const ylist = [...years.values()].map((y) => y.year).sort();
-  const first = ylist[0], last = ylist[ylist.length - 1];
-  const prevOk = cur.year > first || cur.m > 0;
-  const nextOk = cur.year < last || cur.m < 11;
+  const vis = visibleMonths();
+  const i = vis.findIndex((x) => x.year === cur.year && x.m === cur.m);
+  const prevOk = i > 0;
+  const nextOk = i >= 0 && i < vis.length - 1;
   return `<div class="monthnav">
     <button id="prev" class="icon" ${prevOk ? '' : 'disabled'}>‹</button>
     <h2>${MESES[cur.m]} ${cur.year}</h2>
@@ -318,8 +352,8 @@ function otherView(): string {
 
 function bindView(ys: YearSheet | undefined) {
   const q = <T extends Element>(s: string) => $app.querySelector<T>(s);
-  q<HTMLButtonElement>('#prev')?.addEventListener('click', () => { cur.m--; if (cur.m < 0) { cur.m = 11; cur.year--; } render(); });
-  q<HTMLButtonElement>('#next')?.addEventListener('click', () => { cur.m++; if (cur.m > 11) { cur.m = 0; cur.year++; } render(); });
+  q<HTMLButtonElement>('#prev')?.addEventListener('click', () => stepMonth(-1));
+  q<HTMLButtonElement>('#next')?.addEventListener('click', () => stepMonth(1));
   q<HTMLSelectElement>('#ysel')?.addEventListener('change', (e) => { cur.year = Number((e.target as HTMLSelectElement).value); render(); });
   $app.querySelectorAll<HTMLElement>('.chip').forEach((b) => b.onclick = () => { otherSel = b.dataset.o!; render(); });
   if (!ys) return;
@@ -357,12 +391,25 @@ function actionSheet(ys: YearSheet, acc: Account, m: number) {
     if (d.returnValue === 'pay') {
       await guard('Marcando como paga…', async () => {
         await markPaid(ed, ys, acc, m, grids.get(PAID_SHEET), sheetNames);
-        await afterWrite([PAID_SHEET, ys.name], undefined, `${acc.name}: paga ✓`);
+        await Promise.all([PAID_SHEET, ys.name].map(reloadSheet));
+        if (isQuitado(ys.year, m)) {
+          await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), true);
+          if (showQuitado === mKey(ys.year, m)) showQuitado = '';
+          skipQuitado(1);
+          render();
+          toast(`${MESES[m]} ${ys.year} quitado ✓ — mês ocultado.`, undefined, 7000);
+        } else {
+          render();
+          toast(`${acc.name}: paga ✓`);
+        }
       });
     } else if (d.returnValue === 'unpay' && entry) {
       await guard('Desmarcando…', async () => {
+        const eraQuitado = isQuitado(ys.year, m);
         await unmarkPaid(ed, ys, acc, m, entry);
-        await afterWrite([PAID_SHEET, ys.name], undefined, `${acc.name}: voltou para "A pagar"`);
+        if (eraQuitado) await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), false);
+        if (showQuitado === mKey(ys.year, m)) showQuitado = '';
+        await afterWrite([PAID_SHEET, ys.name], undefined, eraQuitado ? `${acc.name}: voltou para "A pagar" — mês reaberto.` : `${acc.name}: voltou para "A pagar"`);
       });
     } else if (d.returnValue === 'edit') editDialog(ys, acc, m);
   });

@@ -15,6 +15,8 @@ export interface Backend {
   clearContents(sheet: string, address: string): Promise<void>;
   /** color null = sem preenchimento */
   setFill(sheet: string, address: string, color: string | null): Promise<void>;
+  /** Oculta ou reexibe uma coluna inteira (ex.: "E"). Não apaga nada. */
+  setColumnHidden(sheet: string, col: string, hidden: boolean): Promise<void>;
   /** Insere uma linha inteira (empurra as de baixo). */
   insertRow(sheet: string, row: number): Promise<void>;
   /** Cria uma cópia de segurança do arquivo inteiro. Retorna o nome da cópia. */
