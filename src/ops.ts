@@ -69,6 +69,14 @@ export class Editor {
     await this.ensureBackup();
     const { ys } = await this.loadYear(sheetName);
     if (!ys) throw new Error(`Não reconheci o layout da aba ${sheetName}.`);
+    // Ano ainda sem contas: usa a linha em branco logo abaixo do cabeçalho (já somada pelo TOTAL).
+    if (!ys.accounts.length && ys.totalRow && ys.totalRow > ys.headerRow + 1) {
+      const r = ys.headerRow + 1;
+      await this.be.setValue(sheetName, addr(r, ys.dayCol), day);
+      await this.be.setValue(sheetName, addr(r, ys.nameCol), name);
+      for (const c of ys.monthCols) await this.be.setFill(sheetName, addr(r, c), BLACK);
+      return (await this.loadYear(sheetName)).ys!;
+    }
     const lastAcc = ys.accounts.length ? ys.accounts[ys.accounts.length - 1].row : ys.headerRow;
     const firstAcc = ys.accounts.length ? ys.accounts[0].row : ys.headerRow + 1;
     const newRow = lastAcc + 1;
