@@ -9,7 +9,8 @@ import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, un
   REC_SHEET, Rec, parseRecs, addRecs, setRecStatus, editRec, footerBase, setFooterBase, nextRoman, addConsignado } from './ops';
 
 // ---------- estado ----------
-const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode' };
+const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode', hint: 'contas.hint', out: 'contas.out' };
+const AUTO = 'contas.auto'; // sessionStorage: evita repetir a entrada automática se ela falhar
 const clientId = () => localStorage.getItem(LS.clientId) || CLIENT_ID;
 let be: Backend | null = null;
 let ed: Editor;
@@ -98,7 +99,8 @@ function welcome(msg = '') {
   </div>`;
   $app.querySelector<HTMLButtonElement>('#go')!.onclick = async () => {
     localStorage.removeItem(LS.mode);
-    await guard('Abrindo login da Microsoft…', async () => { await initAuth(clientId()); await login(); });
+    localStorage.removeItem(LS.out);
+    await guard('Abrindo login da Microsoft…', async () => { await initAuth(clientId()); await login(localStorage.getItem(LS.hint)); });
   };
   $app.querySelector<HTMLButtonElement>('#demo')!.onclick = () => { localStorage.setItem(LS.mode, 'demo'); start(); };
 }
@@ -123,7 +125,7 @@ async function pickFile() {
     });
   };
   $app.querySelector<HTMLButtonElement>('#s')!.onclick = run;
-  $app.querySelector<HTMLButtonElement>('#out')!.onclick = () => { localStorage.removeItem(LS.file); logout(); };
+  $app.querySelector<HTMLButtonElement>('#out')!.onclick = () => { localStorage.setItem(LS.out, '1'); logout(); };
   run();
 }
 
@@ -268,7 +270,7 @@ function menu() {
     if (d.returnValue === 'consig') consigDialog();
     if (d.returnValue === 'out') {
       if (be!.kind === 'demo') { localStorage.removeItem(LS.mode); be = null; start(); }
-      else { localStorage.removeItem(LS.file); logout(); }
+      else { localStorage.setItem(LS.out, '1'); logout(); }
     }
   });
 }
@@ -790,12 +792,26 @@ async function start() {
     be = demoBackend();
   } else {
     const acc = await guard('Conectando…', () => initAuth(clientId()));
-    if (!acc) return welcome();
+    if (!acc) {
+      // Entrada automática: com a conta já lembrada neste aparelho, vai direto para a Microsoft
+      // (sem a tela de boas-vindas nem a de escolher conta). Só tenta uma vez por abertura.
+      const hint = localStorage.getItem(LS.hint);
+      if (hint && !localStorage.getItem(LS.out) && !sessionStorage.getItem(AUTO)) {
+        sessionStorage.setItem(AUTO, '1');
+        busy('Entrando…');
+        try { await login(hint); return; } catch { busy(null); }
+      }
+      return welcome();
+    }
+    sessionStorage.removeItem(AUTO);
     if (!ALLOWED_ACCOUNT_HASHES.includes(await accountHash(acc.localAccountId))) {
       await forgetAccount();
       localStorage.removeItem(LS.file);
+      localStorage.removeItem(LS.hint);
       return welcome('Esta conta não tem permissão. Este app é de uso exclusivo do proprietário.');
     }
+    localStorage.setItem(LS.hint, acc.username);
+    localStorage.removeItem(LS.out);
     const f = localStorage.getItem(LS.file);
     if (!f) return pickFile();
     be = graphBackend(JSON.parse(f) as FileRef);

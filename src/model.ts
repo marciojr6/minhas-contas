@@ -105,6 +105,9 @@ export function parseYear(g: Grid): YearSheet | null {
     ...fr,
     label: fr.name || (unnamed.length === 4 ? labels4[unnamed.indexOf(fr)] : i === n - 1 ? 'Saldo' : `Linha ${fr.row}`),
   }));
+  // Linha sem nome logo antes do Saldo (e sem outra "Recebe") é a soma do que entra no mês.
+  if (!ys.footer.some((f) => /^recebe/i.test(f.label)) && n >= 2 && ys.footer[n - 2].label.startsWith('Linha ') && /^saldo/i.test(ys.footer[n - 1].label))
+    ys.footer[n - 2].label = 'Recebe';
   const role = (re: RegExp) => ys.footer.find((f) => re.test(f.label)) ?? null;
   ys.sal = role(/^sal[aá]rio/i);
   ys.adi = role(/^adiant/i);

@@ -24,9 +24,10 @@ export async function initAuth(clientId: string): Promise<AccountInfo | null> {
   return account;
 }
 
-export async function login() {
+/** Com `hint` (e-mail lembrado neste aparelho) a Microsoft entra direto, sem a tela de escolher conta. */
+export async function login(hint?: string | null) {
   if (!pca) throw new Error('Login não configurado');
-  await pca.loginRedirect({ scopes: SCOPES, prompt: 'select_account' });
+  await pca.loginRedirect(hint ? { scopes: SCOPES, loginHint: hint } : { scopes: SCOPES, prompt: 'select_account' });
 }
 
 export async function logout() {
