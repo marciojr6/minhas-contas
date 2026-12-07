@@ -315,7 +315,7 @@ function monthView(ys: YearSheet | undefined): string {
   const aReceber = inc.filter((i) => !i.done), recebidos = inc.filter((i) => i.done);
   const incRow = (i: Income, cls = '') => `<li class="bill in ${cls}" data-inc="${i.key}">
       <span class="day">${i.day ? `<small>dia</small>${i.day}` : ICON.in}</span>
-      <span class="nm">${esc(i.name)}${i.kind === 'rec' ? '<em class="ex">extra</em>' : ''}</span>
+      <span class="nm">${esc(i.name)}</span>
       <b class="pos">${money(i.value)}</b><i class="chev">${ICON.chev}</i></li>`;
   const row = (a: Account, cls = '') => {
     const d = dueInfo(a.day);
@@ -581,7 +581,7 @@ async function reopening(ys: YearSheet, m: number) {
 
 function incomeSheet(ys: YearSheet, i: Income, m: number) {
   const d = modal(`
-    <div class="sheet-h"><h3>${esc(i.name)}</h3><p>${MES_CURTO[m]}/${ys.year}${i.day ? ` · dia ${i.day}` : ''}${i.kind === 'rec' ? ' · extra' : ''}</p><strong class="pos">${money(i.value)}</strong></div>
+    <div class="sheet-h"><h3>${esc(i.name)}</h3><p>${MES_CURTO[m]}/${ys.year}${i.day ? ` · dia ${i.day}` : ''}</p><strong class="pos">${money(i.value)}</strong></div>
     <div class="actions-big">
       ${i.done
         ? `<button value="undo" class="act">${ICON.undo}<span>Desmarcar</span></button>`

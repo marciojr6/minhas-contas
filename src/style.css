@@ -1,7 +1,7 @@
 :root {
   --bg: #f3f5f9; --card: #ffffff; --ink: #0f172a; --mute: #64748b; --line: #e8edf3; --soft: #f1f5f9;
   --brand: #2563eb; --brand-d: #1d4ed8; --brand-2: #e8efff;
-  --red: #dc2626; --red-bg: #fef2f2; --green: #16a34a; --green-bg: #ecfdf3; --amber: #d97706; --amber-bg: #fffbeb;
+  --red: #9f1239; --red-bg: #fdf2f4; --green: #16a34a; --green-bg: #ecfdf3; --amber: #d97706; --amber-bg: #fffbeb;
   --off: #1e293b; --shadow: 0 1px 2px rgba(15,23,42,.04), 0 4px 16px rgba(15,23,42,.06);
   --r: 18px;
   color-scheme: light dark;
@@ -58,10 +58,10 @@ main { padding: 0 16px; }
 .hero { border-radius: 22px; padding: 18px 18px 16px; color: #fff; box-shadow: 0 10px 30px rgba(15,23,42,.15); }
 .hero.pos, .hero.good { background: linear-gradient(135deg, #16a34a, #047857); }
 .hero.blue { background: linear-gradient(135deg, #3b82f6, #1d4ed8); }
-.hero.red { background: linear-gradient(135deg, #f43f5e, #be123c); }
+.hero.red { background: linear-gradient(135deg, #9f1239, #6b0f2a); }
 .hero + .hero { margin-top: 12px; }
 .hero small svg { width: 15px; height: 15px; vertical-align: -3px; }
-.hero.neg { background: linear-gradient(135deg, #e11d48, #b91c1c); }
+.hero.neg { background: linear-gradient(135deg, #9f1239, #6b0f2a); }
 .hero small { opacity: .85; font-size: 13px; }
 .hero strong { display: block; font-size: 34px; font-weight: 800; letter-spacing: -.5px; margin: 2px 0 10px; }
 .hero-row { display: flex; justify-content: space-between; font-size: 13px; opacity: .92; }
