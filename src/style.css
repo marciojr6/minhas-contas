@@ -84,6 +84,7 @@ li.bill b { font-weight: 700; white-space: nowrap; }
 ul.bills li.bill:not(.static) > b, ul.bills li.bill:has(.end) > b { min-width: 96px; text-align: right; }
 @media (max-width: 480px) { ul.bills li.bill:not(.static) > b, ul.bills li.bill:has(.end) > b { min-width: 84px; } }
 li.bill .end { color: var(--mute); opacity: .75; font-size: 12px; font-weight: 500; white-space: nowrap; width: 128px; flex: none; text-align: left; }
+li.bill .end.last { color: var(--green); opacity: 1; font-weight: 700; }
 li.bill .nm { overflow-wrap: anywhere; }
 @media (max-width: 480px) { li.bill .end { white-space: normal; width: 64px; flex: none; text-align: left; font-size: 11px; line-height: 1.2; margin-right: 2px; } }
 li.bill .chev { color: var(--mute); display: grid; opacity: .6; } li.bill .chev svg { width: 16px; height: 16px; }

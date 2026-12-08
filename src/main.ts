@@ -332,7 +332,12 @@ function endMonths(): Map<string, string> {
   for (const [k, v] of ends) if (v === `12/${lastYear}`) ends.delete(k);
   return ends;
 }
-const endTag = (e?: string) => (e ? `<span class="end">Finaliza em ${e}</span>` : '');
+const endTag = (e?: string) => {
+  if (!e) return '';
+  // conta que termina no próprio mês exibido: destaque "Finaliza este mês" em verde
+  if (e === `${String(cur.m + 1).padStart(2, '0')}/${cur.year}`) return '<span class="end last">Finaliza este mês</span>';
+  return `<span class="end">Finaliza em ${e}</span>`;
+};
 
 function monthView(ys: YearSheet | undefined): string {
   if (!ys) return `<p class="empty">Nenhuma aba de ano encontrada nesta planilha.</p>`;
