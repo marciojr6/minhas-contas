@@ -82,6 +82,28 @@ export function graphBackend(f: FileRef): Backend {
   const base = `/drives/${f.driveId}/items/${f.itemId}`;
   const ws = (s: string) => `${base}/workbook/worksheets('${encodeURIComponent(s.replace(/'/g, "''"))}')`;
   const rg = (s: string, a: string) => `${ws(s)}/range(address='${a}')`;
+  /**
+   * Mantém só o 1º backup e os 3 mais recentes (contando o que acabou de ser criado).
+   * Os demais vão para a lixeira do OneDrive (dá para restaurar). Só mexe em arquivos
+   * da mesma pasta com o nome exato "<planilha> - BACKUP app AAAA-MM-DD HHhMM.xlsx".
+   */
+  async function pruneBackups(justCreated: string) {
+    const me = await api(`${base}?$select=parentReference`);
+    const parent = `/drives/${me.parentReference.driveId}/items/${me.parentReference.id}`;
+    const prefix = f.name.replace(/\.xlsx$/i, '') + ' - BACKUP app ';
+    const re = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\d{4}-\\d{2}-\\d{2} \\d{2}h\\d{2}\\.xlsx$');
+    const items: { id: string; name: string }[] = [];
+    let url: string | null = `${parent}/children?$select=id,name,file&$top=200`;
+    while (url) {
+      const r: any = await api(url);
+      for (const it of r?.value ?? []) if (it.file && re.test(it.name)) items.push({ id: it.id, name: it.name });
+      url = r?.['@odata.nextLink'] ? r['@odata.nextLink'].replace(G, '') : null;
+    }
+    const names = [...new Set([...items.map((i) => i.name), justCreated])].sort();
+    const keep = new Set([names[0], ...names.slice(-3)]);
+    for (const it of items) if (!keep.has(it.name)) await api(`/drives/${me.parentReference.driveId}/items/${it.id}`, { method: 'DELETE' });
+  }
+
   return {
     kind: 'graph',
     fileName: f.name,
@@ -145,6 +167,7 @@ export function graphBackend(f: FileRef): Backend {
       const stamp = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}h${p(d.getMinutes())}`;
       const name = f.name.replace(/\.xlsx$/i, '') + ` - BACKUP app ${stamp}.xlsx`;
       await api(`${base}/copy`, { method: 'POST', body: JSON.stringify({ name }) });
+      try { await pruneBackups(name); } catch { /* limpeza nunca impede o uso do app */ }
       return name;
     },
   };
