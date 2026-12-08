@@ -438,7 +438,8 @@ function vvRestante(): number {
 }
 
 function totalView(): string {
-  const ylist = [...years.values()].sort((a, b) => a.year - b.year);
+  // a tela Total considera só 2027 em diante (2026 fica de fora, a pedido)
+  const ylist = [...years.values()].filter((y) => y.year >= 2027).sort((a, b) => a.year - b.year);
   if (!ylist.length) return '<p class="empty">Nenhuma aba de ano encontrada.</p>';
   const sum = (a: (number | null | undefined)[]) => a.reduce<number>((t, v) => t + (v ?? 0), 0);
   const M = Array.from({ length: 12 }, (_, m) => m);
