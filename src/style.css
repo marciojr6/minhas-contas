@@ -151,6 +151,7 @@ dialog h3 { margin: 0; font-size: 19px; }
 .act.recv { background: var(--brand); }
 .act.pay-out { background: var(--red); color: #fff; }
 .pos { color: var(--green); }
+.hero.pos, .hero .pos { color: #fff; } /* no quadro verde o texto fica branco */
 li.bill.in .day { background: var(--green-bg); color: var(--green); }
 li.bill .nm em.ex { color: var(--brand-d); }
 ul.yrs .nm em { color: var(--mute); font-weight: 500; }
