@@ -260,20 +260,34 @@ function menu() {
   const d = modal(`<h3>Opções</h3>
     <p class="hint">Arquivo: <b>${esc(be!.fileName)}</b>${ed.lastBackup ? `<br>Último backup: ${esc(ed.lastBackup)}` : ''}</p>
     <div class="stack">
-      ${allMonths().filter((x) => isQuitado(x.year, x.m)).map((x) => `<button value="q:${x.year}:${x.m}" class="ghost">✓ ${MES_CURTO[x.m]}/${x.year} (quitado)</button>`).join('')}
       ${be!.kind === 'graph' ? '<button value="file" class="ghost">Trocar de planilha</button>' : ''}
       <button value="consig" class="ghost">Adicionar consignado…</button>
+      ${allMonths().some((x) => isQuitado(x.year, x.m)) ? '<button value="quit" class="ghost">Ver meses quitados…</button>' : ''}
       <button value="out" class="ghost">${be!.kind === 'demo' ? 'Sair da demonstração' : 'Sair da conta Microsoft'}</button>
       <button value="x" class="primary">Fechar</button>
     </div>`);
   d.addEventListener('close', () => {
-    if (d.returnValue.startsWith('q:')) { const [, y, mm] = d.returnValue.split(':').map(Number); cur = { year: y, m: mm }; showQuitado = mKey(y, mm); view = 'mes'; render(); }
+    if (d.returnValue === 'quit') quitadosDialog();
     if (d.returnValue === 'file') { localStorage.removeItem(LS.file); start(); }
     if (d.returnValue === 'consig') consigDialog();
     if (d.returnValue === 'out') {
       if (be!.kind === 'demo') { localStorage.removeItem(LS.mode); be = null; start(); }
       else { localStorage.setItem(LS.out, '1'); logout(); }
     }
+  });
+}
+
+/** Lista de meses quitados (fica escondida no menu ⋮ → Ver meses quitados). */
+function quitadosDialog() {
+  const d = modal(`<h3>Meses quitados</h3>
+    <div class="stack">
+      ${allMonths().filter((x) => isQuitado(x.year, x.m)).map((x) => `<button value="q:${x.year}:${x.m}" class="ghost">✓ ${MES_CURTO[x.m]}/${x.year}</button>`).join('')}
+      <button value="x" class="primary">Fechar</button>
+    </div>`);
+  d.addEventListener('close', () => {
+    if (!d.returnValue.startsWith('q:')) return;
+    const [, y, mm] = d.returnValue.split(':').map(Number);
+    cur = { year: y, m: mm }; showQuitado = mKey(y, mm); view = 'mes'; render();
   });
 }
 
