@@ -362,7 +362,7 @@ function monthView(ys: YearSheet | undefined): string {
   };
   return `${monthNav()}
   <section class="hero ${neg ? 'neg' : 'pos'}">
-    <small>Saldo do mês</small>
+    <small>Saldo do mês (a receber)</small>
     <strong>${money(s.saldo)}</strong>
     <div class="hero-row"><span>Recebe <b>${money(s.receber)}</b></span><span>Contas <b>${money(s.pagar)}</b></span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
