@@ -186,7 +186,9 @@ function isQuitado(y: number, m: number): boolean {
   const ys = yearSheet(y);
   if (!ys) return false;
   const c = ys.accounts.filter((a) => a.amounts[m] !== null);
-  if (!c.length || !c.every((a) => isPaid(y, m, a.name))) return false;
+  // mês sem nenhuma conta e nada a receber (ex.: jan–nov/2026) também fica fora da navegação
+  if (!c.length) return incomes(ys, m).length === 0;
+  if (!c.every((a) => isPaid(y, m, a.name))) return false;
   return incomes(ys, m).every((i) => i.done);
 }
 
@@ -394,7 +396,7 @@ function yearView(ys: YearSheet | undefined): string {
       return `<td class="${(v ?? 0) < 0 ? 'negt' : ''} ${ok ? 'paid' : ''}">${money(v)}</td>`;
     })}</tr>`).join('')}
     </tbody></table></div>
-  <p class="hint center">Verde = paga/recebido · escura = sem parcela${nq ? ` · ${nq} ${nq > 1 ? 'meses quitados ocultos' : 'mês quitado oculto'}` : ''}</p>`;
+  <p class="hint center">Verde = paga/recebido · escura = sem parcela${nq ? ` · ${nq} ${nq > 1 ? 'meses ocultos (quitados ou sem lançamentos)' : 'mês oculto (quitado ou sem lançamentos)'}` : ''}</p>`;
 }
 
 function cellText(v: unknown, f: unknown): string {
