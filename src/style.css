@@ -67,6 +67,7 @@ main { padding: 0 16px; }
 .hero-row { display: flex; justify-content: space-between; font-size: 13px; opacity: .92; }
 .hero-row b { font-weight: 700; }
 .hero-row.sm { font-size: 12px; opacity: .8; margin-top: 6px; }
+.hero-row.full { font-size: 11px; border-top: 1px solid rgba(255,255,255,.22); padding-top: 6px; }
 .bar { height: 8px; background: rgba(255,255,255,.25); border-radius: 99px; margin-top: 12px; overflow: hidden; }
 .bar i { display: block; height: 100%; background: #fff; border-radius: 99px; transition: width .4s; }
 

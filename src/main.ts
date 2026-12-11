@@ -452,33 +452,43 @@ function totalView(): string {
   const sum = (a: (number | null | undefined)[]) => a.reduce<number>((t, v) => t + (v ?? 0), 0);
   const M = Array.from({ length: 12 }, (_, m) => m);
   const per = ylist.map((ys) => {
-    const entra = sum(M.map((m) => summary(ys, m).receber));
-    const sai = sum(ys.totals);
-    return { year: ys.year, entra, sai, saldo: entra - sai,
-      sal: sum(ys.sal?.amounts ?? []), adi: sum(ys.adi?.amounts ?? []), ext: sum(ys.ext?.amounts ?? []), cons: sum(M.map((m) => summary(ys, m).consignados)) };
+    // só o que falta: o que foi marcado como pago/recebido sai da conta (igual à tela Mês)
+    const inc = M.map((m) => incomes(ys, m));
+    const pend = inc.flat().filter((i) => !i.done);
+    const of = (k: Income['kind']) => sum(pend.filter((i) => i.kind === k).map((i) => i.value));
+    const entra = sum(pend.map((i) => i.value));
+    const sai = sum(ys.accounts.flatMap((a) => M.filter((m) => !isPaid(ys.year, m, a.name)).map((m) => a.amounts[m])));
+    // consignado sai descontado do salário: some junto quando o salário do mês é recebido
+    const cons = sum(M.filter((m) => inc[m].some((i) => i.kind === 'sal' && !i.done)).map((m) => summary(ys, m).consignados));
+    return { year: ys.year, entra, sai, saldo: entra - sai, sal: of('sal'), adi: of('adi'), ext: of('rec'), cons,
+      entraTudo: sum(M.map((m) => summary(ys, m).receber)), saiTudo: sum(ys.totals) };
   });
   const T = (k: keyof typeof per[0]) => sum(per.map((p) => p[k] as number));
   const vv = vvRestante();
   const entra = T('entra'), contas = T('sai'), sai = contas + vv, saldo = entra - sai;
+  const entraTudo = T('entraTudo'), saiTudo = T('saiTudo') + vv;
   const span = `${ylist[0].year} a ${ylist[ylist.length - 1].year}`;
   return `<div class="monthnav"><h2>Total · ${span}</h2></div>
   <section class="hero blue">
-    <small>${ICON.in} Tudo que entra</small><strong>${money(entra)}</strong>
+    <small>${ICON.in} Falta entrar</small><strong>${money(entra)}</strong>
     <div class="hero-row sm"><span>Salário líquido <b>${money(T('sal'))}</b></span><span>Adiant. <b>${money(T('adi'))}</b></span></div>
     <div class="hero-row sm"><span>Extras (recebíveis) <b>${money(T('ext'))}</b></span><span>Consignados descontados <b>${money(T('cons'))}</b></span></div>
+    <div class="hero-row sm full"><span>Contando o que já recebi: ${money(entraTudo)}</span></div>
   </section>
   <section class="hero red">
-    <small>${ICON.out} Tudo que sai</small><strong>${money(sai)}</strong>
+    <small>${ICON.out} Falta sair</small><strong>${money(sai)}</strong>
     <div class="hero-row sm"><span>Contas <b>${money(contas)}</b></span>${vv ? `<span>VV (pausado) <b>${money(vv)}</b></span>` : ''}</div>
+    <div class="hero-row sm full"><span>Contando o que já paguei: ${money(saiTudo)}</span></div>
   </section>
   <section class="hero ${saldo < 0 ? 'neg' : 'good'}">
     <small>Saldo geral</small><strong>${money(saldo)}</strong>
-    <div class="hero-row sm"><span>Entra − sai, de ${span}</span></div>
+    <div class="hero-row sm"><span>Falta entrar − falta sair, de ${span}</span></div>
+    <div class="hero-row sm full"><span>Contando o que já paguei e recebi: ${money(entraTudo - saiTudo)}</span></div>
   </section>
   <div class="sec-h"><h3>Por ano</h3></div>
   <ul class="bills small yrs">${per.map((p) => `<li class="bill static"><span class="nm"><b>${p.year}</b><em>entra ${money(p.entra)} · sai ${money(p.sai)}</em></span>
     <b class="${p.saldo < 0 ? 'negt' : 'pos'}">${money(p.saldo)}</b></li>`).join('')}</ul>
-  <p class="hint center">Calculado direto das abas de cada ano${vv ? ' + saldo restante da VV' : ''}.</p>`;
+  <p class="hint center">Só o que ainda não foi marcado como pago ou recebido${vv ? ' + saldo restante da VV' : ''}.</p>`;
 }
 
 function otherView(): string {
