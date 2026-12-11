@@ -350,10 +350,13 @@ function monthView(ys: YearSheet | undefined): string {
   const pago = pagas.reduce((t, a) => t + (a.amounts[m] ?? 0), 0);
   const pct = s.pagar > 0 ? Math.min(100, Math.round((pago / s.pagar) * 100)) : 0;
   const sem = ys.accounts.filter((a) => a.amounts[m] === null);
-  const neg = (s.saldo ?? 0) < 0;
   const inc = incomes(ys, m);
   const ends = endMonths();
   const aReceber = inc.filter((i) => !i.done), recebidos = inc.filter((i) => i.done);
+  // saldo do mês = o que falta receber − o que falta pagar (muda a cada conta marcada como paga/recebida)
+  const faltaReceber = aReceber.reduce((t, i) => t + i.value, 0);
+  const saldo = Math.round((faltaReceber - falta) * 100) / 100 || 0;
+  const neg = saldo < 0;
   const incRow = (i: Income, cls = '') => `<li class="bill in ${cls}" data-inc="${i.key}">
       <span class="day">${i.day ? `<small>dia</small>${i.day}` : ICON.in}</span>
       <span class="nm">${esc(i.name)}</span>
@@ -368,14 +371,14 @@ function monthView(ys: YearSheet | undefined): string {
   return `${monthNav()}
   <section class="hero ${neg ? 'neg' : 'pos'}">
     <small>Saldo do mês</small>
-    <strong>${money(s.saldo)}</strong>
-    <div class="hero-row"><span>A receber <b>${money(s.receber)}</b></span><span>Contas <b>${money(s.pagar)}</b></span></div>
+    <strong>${money(saldo)}</strong>
+    <div class="hero-row"><span>A receber <b>${money(faltaReceber)}</b></span><span>A pagar <b>${money(falta)}</b></span></div>
     <div class="bar"><i style="width:${pct}%"></i></div>
     <div class="hero-row sm"><span>Pago ${money(pago)}</span><span>${pct}%</span></div>
   </section>
   <div class="sec-h"><h3>A pagar</h3><span>${abertas.length ? money(falta) : ''}</span></div>
   <ul class="bills">${abertas.map((a) => row(a)).join('') || `<li class="done">${ICON.check}<span>Tudo pago neste mês</span></li>`}</ul>
-  <div class="sec-h"><h3>A receber</h3><span class="pos">${aReceber.length ? money(aReceber.reduce((t, i) => t + i.value, 0)) : ''}</span></div>
+  <div class="sec-h"><h3>A receber</h3><span class="pos">${aReceber.length ? money(faltaReceber) : ''}</span></div>
   <ul class="bills">${aReceber.map((i) => incRow(i)).join('') || `<li class="done">${ICON.check}<span>Tudo recebido neste mês</span></li>`}</ul>
   ${ys.consig.length ? `<details class="fold"><summary><span>Consignados</span><b>${money(s.consignados)}</b></summary>
     <ul class="bills small">${ys.consig.filter((c) => c.amounts[m] !== null).map((c) => `<li class="bill static"><span class="nm">${esc(c.name)}</span>${endTag(ends.get('c' + c.name.trim().toLowerCase()))}<b>${money(c.amounts[m])}</b></li>`).join('')}</ul></details>` : ''}
