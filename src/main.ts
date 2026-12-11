@@ -17,9 +17,8 @@ let ed: Editor;
 let sheetNames: string[] = [];
 const grids = new Map<string, Grid>();
 const years = new Map<string, YearSheet>();
-let view: 'mes' | 'ano' | 'total' | 'outras' = 'mes';
+let view: 'mes' | 'ano' | 'total' = 'mes';
 let cur = { year: new Date().getFullYear(), m: new Date().getMonth() };
-let otherSel = '';
 let paid = new Map<string, PaidEntry>();
 const isPaid = (y: number, m: number, name: string) => paid.has(paidKey(y, m, name));
 let recs: Rec[] = [];
@@ -140,7 +139,6 @@ async function loadAll() {
   }));
   paid = parsePaid(grids.get(PAID_SHEET));
   recs = parseRecs(grids.get(REC_SHEET));
-  if (!otherSel) otherSel = sheetNames.find((n) => !years.has(n) && !isInternal(n)) ?? '';
 }
 
 async function reloadSheet(name: string) {
@@ -155,7 +153,6 @@ async function reloadSheet(name: string) {
 const ICON = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>',
-  folder: '<svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>',
   refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -241,13 +238,12 @@ function render() {
       <button id="menu" class="icon" title="Opções">${ICON.more}</button>
     </div>
   </header>
-  <main id="main">${view === 'mes' ? monthView(ys) : view === 'ano' ? yearView(ys) : view === 'total' ? totalView() : otherView()}</main>
+  <main id="main">${view === 'mes' ? monthView(ys) : view === 'ano' ? yearView(ys) : totalView()}</main>
   ${view === 'mes' || view === 'ano' ? '<button id="add" class="fab" title="Adicionar">+</button>' : ''}
   <nav class="tabs">
     <button data-v="mes" class="${view === 'mes' ? 'on' : ''}">${ICON.cal}<span>Mês</span></button>
     <button data-v="ano" class="${view === 'ano' ? 'on' : ''}">${ICON.grid}<span>Ano</span></button>
     <button data-v="total" class="${view === 'total' ? 'on' : ''}">${ICON.sum}<span>Total</span></button>
-    <button data-v="outras" class="${view === 'outras' ? 'on' : ''}">${ICON.folder}<span>Outras</span></button>
   </nav>`;
   $app.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.onclick = () => { view = b.dataset.v as any; render(); });
   $app.querySelector<HTMLButtonElement>('#refresh')!.onclick = async () => { await guard('Atualizando…', loadAll); render(); toast('Planilha atualizada.'); };
@@ -263,11 +259,13 @@ function menu() {
       ${be!.kind === 'graph' ? '<button value="file" class="ghost">Trocar de planilha</button>' : ''}
       <button value="consig" class="ghost">Adicionar consignado…</button>
       ${allMonths().some((x) => isQuitado(x.year, x.m)) ? '<button value="quit" class="ghost">Ver meses quitados…</button>' : ''}
+      ${otherSheets().length ? '<button value="outras" class="ghost">Outras…</button>' : ''}
       <button value="out" class="ghost">${be!.kind === 'demo' ? 'Sair da demonstração' : 'Sair da conta Microsoft'}</button>
       <button value="x" class="primary">Fechar</button>
     </div>`);
   d.addEventListener('close', () => {
     if (d.returnValue === 'quit') quitadosDialog();
+    if (d.returnValue === 'outras') outrasDialog();
     if (d.returnValue === 'file') { localStorage.removeItem(LS.file); start(); }
     if (d.returnValue === 'consig') consigDialog();
     if (d.returnValue === 'out') {
@@ -435,7 +433,7 @@ function cellText(v: unknown, f: unknown): string {
 
 /** "Saldo restante" da aba VV (dívida pausada), se existir. */
 function vvRestante(): number {
-  const n = sheetNames.find((x) => x.trim().toUpperCase() === 'VV');
+  const n = sheetNames.find((x) => isClassic(x));
   const g = n ? grids.get(n) : undefined;
   if (!g) return 0;
   for (let i = 0; i < g.values.length; i++)
@@ -477,7 +475,7 @@ function totalView(): string {
   </section>
   <section class="hero red">
     <small>${ICON.out} Falta sair</small><strong>${money(sai)}</strong>
-    <div class="hero-row sm"><span>Contas <b>${money(contas)}</b></span>${vv ? `<span>VV (pausado) <b>${money(vv)}</b></span>` : ''}</div>
+    <div class="hero-row sm"><span>Contas <b>${money(contas)}</b></span>${vv ? `<span>Classic (pausado) <b>${money(vv)}</b></span>` : ''}</div>
     <div class="hero-row sm full"><span>Contando o que já paguei: ${money(saiTudo)}</span></div>
   </section>
   <section class="hero ${saldo < 0 ? 'neg' : 'good'}">
@@ -488,22 +486,34 @@ function totalView(): string {
   <div class="sec-h"><h3>Por ano</h3></div>
   <ul class="bills small yrs">${per.map((p) => `<li class="bill static"><span class="nm"><b>${p.year}</b><em>entra ${money(p.entra)} · sai ${money(p.sai)}</em></span>
     <b class="${p.saldo < 0 ? 'negt' : 'pos'}">${money(p.saldo)}</b></li>`).join('')}</ul>
-  <p class="hint center">Só o que ainda não foi marcado como pago ou recebido${vv ? ' + saldo restante da VV' : ''}.</p>`;
+  <p class="hint center">Só o que ainda não foi marcado como pago ou recebido${vv ? ' + saldo restante da Classic' : ''}.</p>`;
 }
 
-function otherView(): string {
-  const others = sheetNames.filter((n) => !years.has(n) && !isInternal(n));
-  if (!others.length) return '<p class="empty">Não há outras abas.</p>';
-  const g = (others.includes(otherSel) && grids.get(otherSel)) || grids.get(others[0])!;
-  const rows: string[] = [];
-  g.values.forEach((r, i) => {
-    if (!r.some((v) => v !== '' && v !== null)) return;
-    rows.push(`<tr>${r.map((v, j) => `<td>${cellText(v, g.formats[i]?.[j])}</td>`).join('')}</tr>`);
-  });
-  return `<div class="chips">${others.map((n) => `<button class="chip ${n === g.name ? 'on' : ''}" data-o="${esc(n)}">${esc(n)}</button>`).join('')}</div>
-  ${g.name.trim().toUpperCase() === 'VV' ? '<p class="note">Pagamento <b>pausado</b>. Esta aba é só leitura no app, para os valores ficarem protegidos.</p>' : ''}
-  <div class="gridwrap"><table class="grid plain">${rows.join('')}</table></div>
-  <p class="hint center">Somente leitura. Para mudar esta aba, use o Excel.</p>`;
+const otherSheets = () => sheetNames.filter((n) => !years.has(n) && !isInternal(n));
+/** A aba continua se chamando "VV" na planilha; no app ela aparece como "Classic". */
+const isClassic = (n: string) => n.trim().toUpperCase() === 'VV';
+
+/** Classic: só os anos com seus valores e o total (o resto da aba fica apenas na planilha). */
+function classicRows(g: Grid): string {
+  const out: string[] = [];
+  for (const r of g.values) {
+    const j = r.findIndex((v) => /^(20\d\d|total)$/i.test(String(v ?? '').trim()));
+    const v = j >= 0 ? r[j + 1] : null;
+    if (typeof v !== 'number') continue;
+    const label = String(r[j]).trim();
+    out.push(`<li class="bill static ${/total/i.test(label) ? 'sum' : ''}"><span class="nm">${esc(label)}</span><b>${money(v)}</b></li>`);
+  }
+  return `<ul class="bills small">${out.join('')}</ul>`;
+}
+
+/** Abas extras da planilha (menu ⋮ → Outras), somente leitura. */
+function outrasDialog() {
+  const table = (g: Grid) => `<div class="gridwrap"><table class="grid plain">${g.values.map((r, i) =>
+    r.some((v) => v !== '' && v !== null) ? `<tr>${r.map((v, j) => `<td>${cellText(v, g.formats[i]?.[j])}</td>`).join('')}</tr>` : '').join('')}</table></div>`;
+  modal(`<h3>Outras</h3>
+    ${otherSheets().map((n) => `<div class="sec-h"><h3>${esc(isClassic(n) ? 'Classic' : n)}</h3>${isClassic(n) ? '<span>pausado</span>' : ''}</div>
+      ${isClassic(n) ? classicRows(grids.get(n)!) : table(grids.get(n)!)}`).join('')}
+    <div class="stack"><button value="x" class="primary">Fechar</button></div>`);
 }
 
 function bindView(ys: YearSheet | undefined) {
@@ -511,7 +521,6 @@ function bindView(ys: YearSheet | undefined) {
   q<HTMLButtonElement>('#prev')?.addEventListener('click', () => stepMonth(-1));
   q<HTMLButtonElement>('#next')?.addEventListener('click', () => stepMonth(1));
   q<HTMLSelectElement>('#ysel')?.addEventListener('change', (e) => { cur.year = Number((e.target as HTMLSelectElement).value); render(); });
-  $app.querySelectorAll<HTMLElement>('.chip').forEach((b) => b.onclick = () => { otherSel = b.dataset.o!; render(); });
   if (!ys) return;
   $app.querySelectorAll<HTMLElement>('li.bill[data-row]').forEach((li) => li.onclick = () => {
     const acc = ys.accounts.find((a) => a.row === Number(li.dataset.row));
