@@ -50,6 +50,8 @@ function busy(text: string | null) {
 function modal(html: string): HTMLDialogElement {
   const d = document.createElement('dialog');
   d.innerHTML = `<form method="dialog">${html}</form>`;
+  // só o "Salvar" exige os campos preenchidos; Cancelar/Fechar sempre funcionam
+  d.querySelectorAll<HTMLButtonElement>('button:not([value=save])').forEach((b) => { b.formNoValidate = true; });
   document.body.appendChild(d);
   d.addEventListener('close', () => d.remove());
   d.addEventListener('click', (e) => { if (e.target === d) d.close(); });
@@ -599,9 +601,11 @@ function editDialog(ys: YearSheet, acc: Account, m: number) {
       const nd = Number(d.querySelector<HTMLInputElement>('#day')!.value);
       let change: Change | undefined;
       await guard('Salvando…', async () => {
+        const antes = quitados();
         if (nv !== v) change = await ed.setAmount(ys, acc.row, m, nv, v, locked);
         if (nd && nd !== acc.day && nd >= 1 && nd <= 31) await ed.setDay(ys, acc, nd);
         await afterWrite([ys.name], change);
+        await revealReopened(antes);
       });
     } else if (act === 'clear') {
       await guard('Salvando…', async () => {
@@ -637,6 +641,16 @@ async function reopening(ys: YearSheet, m: number) {
   if (era) await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), false);
   if (showQuitado === mKey(ys.year, m)) showQuitado = '';
   return era;
+}
+
+/** Meses resolvidos agora (coluna oculta na planilha). Usar antes de lançar algo novo. */
+const quitados = () => allMonths().filter((x) => isQuitado(x.year, x.m));
+/** Depois de lançar: reexibe a coluna dos meses que estavam resolvidos e voltaram a ter algo pendente. */
+async function revealReopened(antes: { year: number; m: number }[]) {
+  for (const { year, m } of antes) {
+    const ys = yearSheet(year);
+    if (ys && !isQuitado(year, m)) await ed.be.setColumnHidden(ys.name, colLetter(ys.monthCols[m]), false);
+  }
 }
 
 function incomeSheet(ys: YearSheet, i: Income, m: number) {
@@ -733,6 +747,7 @@ function recDialog(rec?: Rec) {
     if (d.returnValue !== 'save') return;
     const desc = $('n')!.value.trim(), value = parseMoney($('v')!.value)!, day = Number($('day')!.value) || 0;
     await guard('Gravando…', async () => {
+      const antes = quitados();
       if (rec) {
         await editRec(ed, rec, { desc, value, day: day || (rec.day ?? 0) });
       } else {
@@ -742,6 +757,7 @@ function recDialog(rec?: Rec) {
         await addRecs(ed, grids.get(REC_SHEET), sheetNames, items);
       }
       await loadAll();
+      await revealReopened(antes);
       render();
       toast(rec ? 'Recebível atualizado.' : 'Recebível salvo — já entra no saldo do mês.');
     });
@@ -838,8 +854,10 @@ function addDialog() {
     const { y, mo, n, v, nm } = calc();
     const day = Number($('day').value);
     await guard('Gravando…', async () => {
+      const antes = quitados();
       const r = await ed.addInstallments({ name: nm, day, value: v!, year: y, month: mo - 1, n, sheets: sheetNames }, (t) => busy(t));
       await loadAll();
+      await revealReopened(antes);
       render();
       toast(`${r.written} parcela(s) salvas.${r.missing.length ? ` Sem aba: ${r.missing.join(', ')}.` : ''}`, undefined, 8000);
     });
