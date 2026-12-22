@@ -66,3 +66,5 @@ Na tela inicial, "Testar com dados fictícios" abre uma planilha **inventada, s�
 ## Saldos dos bancos (opcional)
 
 O ícone de banco no topo abre os saldos lidos pelo Pluggy (Meu Pluggy / Passport), só para conferência: não entram no saldo do mês nem na planilha. O Client ID, o Client Secret e os itemIds são digitados no app e ficam apenas no armazenamento local do aparelho. O app só consulta contas; não faz pagamentos. Dá para ocultar a janela e mostrar de novo pelo menu ⋮.
+
+Para usar em outro aparelho: janela Bancos › Passar para o celular. O QR Code leva os dados cifrados (AES-GCM) e só abre com o código mostrado na tela do PC; vale por 10 minutos.

@@ -171,3 +171,6 @@ ul.banks { border: 1px solid var(--line); box-shadow: none; }
 ul.banks .nm small { color: var(--mute); font-size: 12px; font-weight: 500; }
 .bk { grid-template-columns: 1fr 1.4fr; } .bk label { margin: 4px 0; }
 dialog:has(.bk), dialog:has(ul.banks) { max-height: 92vh; overflow-y: auto; }
+.qr { display: block; width: min(100%, 340px); margin: 0 auto; border-radius: 12px; background: #fff; image-rendering: pixelated; }
+.code { text-align: center; font: 800 28px/1.2 ui-monospace, Consolas, monospace; letter-spacing: 3px; margin: 10px 0; }
+dialog:has(.qr) { max-height: 94vh; overflow-y: auto; }

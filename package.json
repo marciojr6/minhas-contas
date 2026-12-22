@@ -9,7 +9,8 @@
     "preview": "vite preview --host"
   },
   "dependencies": {
-    "@azure/msal-browser": "^4.30.0"
+    "@azure/msal-browser": "^4.30.0",
+    "qrcode-generator": "2.0.4"
   },
   "devDependencies": {
     "typescript": "^7.0.2",

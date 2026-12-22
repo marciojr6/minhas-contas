@@ -8,6 +8,7 @@ import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Ac
 import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid,
   REC_SHEET, Rec, parseRecs, addRecs, setRecStatus, editRec, footerBase, setFooterBase, nextRoman, addConsignado } from './ops';
 import { Bank, PluggyCfg, pluggyCfg, savePluggy, forgetPluggy, pluggyAuth, loadBanks, uuid, DEMO_CFG, demoFetch } from './pluggy';
+import { pack, unpack, qrImage, catchLink, pendingLink, clearLink } from './transfer';
 
 // ---------- estado ----------
 const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode', hint: 'contas.hint', out: 'contas.out', hideBanks: 'contas.hideBanks' };
@@ -325,14 +326,61 @@ function banksDialog() {
     <p class="hint">Só para conferência: não entra no saldo do mês. O Pluggy atualiza os dados cerca de uma vez por dia.</p>
     <div class="stack">
       <button value="again" class="ghost">Atualizar</button>
-      ${be!.kind === 'demo' ? '' : '<button value="cfg" class="ghost">Configurar conexão…</button>'}
+      ${be!.kind === 'demo' ? '' : '<button value="phone" class="ghost">Passar para o celular…</button><button value="cfg" class="ghost">Configurar conexão…</button>'}
       <button value="hide" class="ghost">Ocultar do app</button>
       <button value="x" class="primary">Fechar</button>
     </div>`);
   d.addEventListener('close', async () => {
     if (d.returnValue === 'hide') { localStorage.setItem(LS.hideBanks, '1'); render(); toast('Bancos ocultos. Para mostrar de novo: menu ⋮.'); }
     if (d.returnValue === 'cfg') pluggyDialog();
+    if (d.returnValue === 'phone') sendDialog();
     if (d.returnValue === 'again') openBanks();
+  });
+}
+
+/** No PC: mostra o QR Code (cifrado) e o código para abrir no celular. */
+async function sendDialog() {
+  const c = pluggyCfg();
+  if (!c) return;
+  const r = await guard('Gerando o QR Code…', async () => {
+    const { code, blob } = await pack(c);
+    return { code, img: qrImage(`${location.origin}${location.pathname}#bancos=${blob}`) };
+  });
+  if (!r) return;
+  modal(`<h3>Passar para o celular</h3>
+    <p class="hint">1. Aponte a câmera do celular para o QR Code e abra o link.<br>2. Digite no celular este código:</p>
+    <p class="code">${r.code}</p>
+    <img class="qr" src="${r.img}" alt="QR Code para conectar o celular">
+    <p class="hint">Vale por 10 minutos. Não fotografe nem mande esta tela para ninguém.</p>
+    <div class="stack"><button value="x" class="primary">Fechar</button></div>`);
+}
+
+/** No celular: abre o que veio no QR Code com o código mostrado no PC. */
+function receiveDialog() {
+  const blob = pendingLink();
+  if (!blob) return;
+  const d = modal(`<h3>Conectar bancos</h3>
+    <p class="hint">Digite o código de 8 letras que aparece na tela do PC.</p>
+    <label>Código<input id="code" required autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" placeholder="XXXX-XXXX"></label>
+    <p class="note" id="msg" hidden></p>
+    <div class="stack"><button value="save" class="primary">Conectar</button><button value="x" class="ghost">Cancelar</button></div>`);
+  const btn = d.querySelector<HTMLButtonElement>('button[value=save]')!;
+  d.querySelector('form')!.addEventListener('submit', async (e) => {
+    if ((e as SubmitEvent).submitter !== btn) return;
+    e.preventDefault();
+    const m = d.querySelector<HTMLElement>('#msg')!;
+    m.hidden = true; btn.disabled = true; btn.textContent = 'Conectando…';
+    try {
+      const c = await unpack(blob, d.querySelector<HTMLInputElement>('#code')!.value);
+      await pluggyAuth(c);
+      if (!d.open) return;
+      savePluggy(c);
+      d.close('ok');
+    } catch (err: any) { m.textContent = err?.message ?? 'Não consegui conectar.'; m.hidden = false; btn.disabled = false; btn.textContent = 'Conectar'; }
+  });
+  d.addEventListener('close', () => {
+    clearLink();
+    if (d.returnValue === 'ok') { localStorage.removeItem(LS.hideBanks); render(); banks = null; openBanks(); }
   });
 }
 
@@ -1010,10 +1058,14 @@ async function start() {
   }
   pickInitialMonth();
   render();
+  if (be.kind === 'graph') receiveDialog();
 }
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('./sw.js');
+catchLink();
+// link do QR aberto com o app já na tela: recarrega para pedir o código
+window.addEventListener('hashchange', () => { catchLink(); if (pendingLink()) location.reload(); });
 start();
 
 // Somente em desenvolvimento local: permite inspecionar a planilha pelo console.
-if (import.meta.env.DEV) (window as any).__app = { get be() { return be; }, grids, years, pluggyDialog };
+if (import.meta.env.DEV) (window as any).__app = { get be() { return be; }, grids, years, pluggyDialog, sendDialog, receiveDialog, pack, unpack, qrImage };
