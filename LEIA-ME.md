@@ -62,3 +62,7 @@ Na tela inicial, "Testar com dados fictícios" abre uma planilha **inventada, s�
 - `src/graph.ts` — login Microsoft e acesso ao OneDrive (Microsoft Graph).
 - `src/demo.ts` — planilha fictícia para testes.
 - `src/main.ts` / `src/style.css` — telas.
+
+## Saldos dos bancos (opcional)
+
+O ícone de banco no topo abre os saldos lidos pelo Pluggy (Meu Pluggy / Passport), só para conferência: não entram no saldo do mês nem na planilha. O Client ID, o Client Secret e os itemIds são digitados no app e ficam apenas no armazenamento local do aparelho. O app só consulta contas; não faz pagamentos. Dá para ocultar a janela e mostrar de novo pelo menu ⋮.

@@ -7,9 +7,10 @@ import { Grid, colLetter } from './grid';
 import { YearSheet, parseYear, isYearSheet, summary, money, MESES, MES_CURTO, Account, FooterRow } from './model';
 import { Editor, Change, PAID_SHEET, PaidEntry, parsePaid, paidKey, markPaid, unmarkPaid,
   REC_SHEET, Rec, parseRecs, addRecs, setRecStatus, editRec, footerBase, setFooterBase, nextRoman, addConsignado } from './ops';
+import { Bank, PluggyCfg, pluggyCfg, savePluggy, forgetPluggy, pluggyAuth, loadBanks, uuid, DEMO_CFG, demoFetch } from './pluggy';
 
 // ---------- estado ----------
-const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode', hint: 'contas.hint', out: 'contas.out' };
+const LS = { clientId: 'contas.clientId', file: 'contas.file', mode: 'contas.mode', hint: 'contas.hint', out: 'contas.out', hideBanks: 'contas.hideBanks' };
 const AUTO = 'contas.auto'; // sessionStorage: evita repetir a entrada automática se ela falhar
 const clientId = () => localStorage.getItem(LS.clientId) || CLIENT_ID;
 let be: Backend | null = null;
@@ -94,7 +95,7 @@ function welcome(msg = '') {
     ${msg ? `<p class="note">${msg}</p>` : ''}
     <section class="card">
       <button id="go" class="primary wide">Entrar com a conta Microsoft</button>
-      <p class="hint">Seus dados ficam só no seu OneDrive. Nada passa por outro servidor.</p>
+      <p class="hint">Suas contas ficam só no seu OneDrive. Se você ligar os bancos, os saldos vêm direto do Pluggy para este aparelho.</p>
     </section>
     <button id="demo" class="ghost wide">Testar com dados fictícios (demonstração)</button>
   </div>`;
@@ -155,6 +156,7 @@ async function reloadSheet(name: string) {
 const ICON = {
   cal: '<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   grid: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M3 15h18M9 3v18"/></svg>',
+  bank: '<svg viewBox="0 0 24 24"><path d="M3 10l9-6 9 6zM5 10v8M10 10v8M14 10v8M19 10v8M3 20h18"/></svg>',
   refresh: '<svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>',
   more: '<svg viewBox="0 0 24 24"><circle cx="12" cy="5" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="12" cy="19" r="1.6"/></svg>',
   check: '<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
@@ -236,6 +238,7 @@ function render() {
   <header class="top">
     <b class="brand"><span class="mini">$</span>Minhas Contas${be!.kind === 'demo' ? ' <span class="tag">demo</span>' : ''}</b>
     <div class="row">
+      ${localStorage.getItem(LS.hideBanks) ? '' : `<button id="banks" class="icon" title="Saldos dos bancos">${ICON.bank}</button>`}
       <button id="refresh" class="icon" title="Atualizar">${ICON.refresh}</button>
       <button id="menu" class="icon" title="Opções">${ICON.more}</button>
     </div>
@@ -250,6 +253,7 @@ function render() {
   $app.querySelectorAll<HTMLButtonElement>('.tabs button').forEach((b) => b.onclick = () => { view = b.dataset.v as any; render(); });
   $app.querySelector<HTMLButtonElement>('#refresh')!.onclick = async () => { await guard('Atualizando…', loadAll); render(); toast('Planilha atualizada.'); };
   $app.querySelector<HTMLButtonElement>('#menu')!.onclick = menu;
+  $app.querySelector<HTMLButtonElement>('#banks')?.addEventListener('click', openBanks);
   $app.querySelector<HTMLButtonElement>('#add')?.addEventListener('click', addChoice);
   bindView(ys);
 }
@@ -259,6 +263,7 @@ function menu() {
     <p class="hint">Arquivo: <b>${esc(be!.fileName)}</b>${ed.lastBackup ? `<br>Último backup: ${esc(ed.lastBackup)}` : ''}</p>
     <div class="stack">
       ${be!.kind === 'graph' ? '<button value="file" class="ghost">Trocar de planilha</button>' : ''}
+      ${localStorage.getItem(LS.hideBanks) ? '<button value="showbanks" class="ghost">Mostrar saldos dos bancos</button>' : ''}
       <button value="consig" class="ghost">Adicionar consignado…</button>
       ${allMonths().some((x) => isQuitado(x.year, x.m)) ? '<button value="quit" class="ghost">Ver meses quitados…</button>' : ''}
       ${otherSheets().length ? '<button value="outras" class="ghost">Outras…</button>' : ''}
@@ -267,12 +272,113 @@ function menu() {
     </div>`);
   d.addEventListener('close', () => {
     if (d.returnValue === 'quit') quitadosDialog();
+    if (d.returnValue === 'showbanks') { localStorage.removeItem(LS.hideBanks); render(); toast('O ícone dos bancos voltou para o topo.'); }
     if (d.returnValue === 'outras') outrasDialog();
     if (d.returnValue === 'file') { localStorage.removeItem(LS.file); start(); }
     if (d.returnValue === 'consig') consigDialog();
     if (d.returnValue === 'out') {
       if (be!.kind === 'demo') { localStorage.removeItem(LS.mode); be = null; start(); }
       else { localStorage.setItem(LS.out, '1'); logout(); }
+    }
+  });
+}
+
+// ---------- bancos (Pluggy, somente leitura) ----------
+let banks: Bank[] | null = null;
+let banksErr = '';
+let banksRun = 0;
+const bankCfg = (): PluggyCfg | null => (be?.kind === 'demo' ? DEMO_CFG : pluggyCfg());
+
+/** Lê os bancos (só ao abrir a janela Bancos; não entra no saldo do mês nem na planilha). */
+async function refreshBanks() {
+  const c = bankCfg(), run = ++banksRun;
+  if (!c) { banks = null; banksErr = ''; return; }
+  try {
+    const r = await (be!.kind === 'demo' ? loadBanks(c, demoFetch) : loadBanks(c));
+    if (run !== banksRun) return;
+    banks = r; banksErr = '';
+  } catch (e: any) { if (run !== banksRun) return; banksErr = e?.message ?? 'Não consegui ler os bancos.'; }
+}
+
+const when = (iso: string | null) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !isNaN(d.getTime()) ? d.toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+};
+async function openBanks() {
+  if (!bankCfg()) return pluggyDialog();
+  await guard('Lendo os bancos…', refreshBanks);
+  banksDialog();
+}
+function banksDialog() {
+  const line = (nm: string, sub: string, v: number | null) => `<li class="bill static"><span class="nm">${esc(nm)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><b class="${(v ?? 0) < 0 ? 'negt' : ''}">${v === null ? '—' : money(v)}</b></li>`;
+  const all = banks ?? [];
+  const cc = all.flatMap((b) => b.accounts.map((a) => ({ b, a })));
+  const cards = all.flatMap((b) => b.cards.map((k) => ({ b, k })));
+  const total = Math.round(cc.reduce((t, x) => t + x.a.balance, 0) * 100) / 100;
+  const errs = [banksErr, ...all.filter((b) => b.error).map((b) => `${b.name}: ${b.error}`)].filter(Boolean);
+  const d = modal(`<h3>Saldos dos bancos</h3>
+    ${errs.map((e) => `<p class="note">${esc(e)}</p>`).join('')}
+    ${cc.length ? `<ul class="bills small banks">${cc.map((x) => line(x.b.name, [x.a.name, when(x.b.updated)].filter(Boolean).join(' · '), x.a.balance)).join('')}
+      <li class="bill static sum"><span class="nm">Total</span><b class="${total < 0 ? 'negt' : ''}">${money(total)}</b></li></ul>` : ''}
+    ${cards.length ? `<div class="sec-h"><h3>Cartões</h3><span>usado</span></div>
+      <ul class="bills small banks">${cards.map((x) => line(x.b.name, [x.k.name, x.k.limit !== null ? `limite ${money(x.k.limit)}` : '', x.k.free !== null ? `livre ${money(x.k.free)}` : ''].filter(Boolean).join(' · '), x.k.used)).join('')}</ul>` : ''}
+    <p class="hint">Só para conferência: não entra no saldo do mês. O Pluggy atualiza os dados cerca de uma vez por dia.</p>
+    <div class="stack">
+      <button value="again" class="ghost">Atualizar</button>
+      ${be!.kind === 'demo' ? '' : '<button value="cfg" class="ghost">Configurar conexão…</button>'}
+      <button value="hide" class="ghost">Ocultar do app</button>
+      <button value="x" class="primary">Fechar</button>
+    </div>`);
+  d.addEventListener('close', async () => {
+    if (d.returnValue === 'hide') { localStorage.setItem(LS.hideBanks, '1'); render(); toast('Bancos ocultos. Para mostrar de novo: menu ⋮.'); }
+    if (d.returnValue === 'cfg') pluggyDialog();
+    if (d.returnValue === 'again') openBanks();
+  });
+}
+
+/** Dados de acesso do Pluggy: digitados pelo dono e guardados só neste aparelho. */
+function pluggyDialog() {
+  const c = pluggyCfg();
+  const d = modal(`<h3>Conectar bancos</h3>
+    <p class="hint">Os dados abaixo ficam guardados só neste aparelho. Não os digite em aparelho de outra pessoa.</p>
+    <label>Client ID<input id="cid" required autocomplete="off" spellcheck="false" value="${esc(c?.clientId ?? '')}"></label>
+    <label>Client Secret<input id="sec" type="password" autocomplete="new-password" ${c ? 'placeholder="guardado — preencha só para trocar"' : 'required'}></label>
+    ${Array.from({ length: 5 }, (_, i) => `<div class="row2 bk">
+      <label>Banco ${i + 1}<input id="bn${i}" autocomplete="off" placeholder="${i ? '' : 'ex.: Inter'}" value="${esc(c?.items[i]?.name ?? '')}"></label>
+      <label>itemId<input id="bi${i}" autocomplete="off" spellcheck="false" value="${esc(c?.items[i]?.id ?? '')}"></label></div>`).join('')}
+    <p class="note" id="msg" hidden></p>
+    <div class="stack"><button value="save" class="primary">Testar e salvar</button>
+      ${c ? '<button value="forget" class="ghost danger-t">Desconectar deste aparelho</button>' : ''}
+      <button value="x" class="ghost">Cancelar</button></div>`);
+  const v = (id: string) => d.querySelector<HTMLInputElement>('#' + id)!.value.trim();
+  const msg = (t: string) => { const m = d.querySelector<HTMLElement>('#msg')!; m.hidden = !t; m.textContent = t; };
+  const btn = d.querySelector<HTMLButtonElement>('button[value=save]')!;
+  d.querySelector('form')!.addEventListener('submit', async (e) => {
+    if ((e as SubmitEvent).submitter !== btn) return;
+    e.preventDefault();
+    const clientId = uuid(v('cid')), secret = v('sec') || c?.secret || '';
+    if (!clientId) return msg('O Client ID não parece completo.');
+    if (!secret) return msg('Preencha o Client Secret.');
+    const items = [];
+    for (let i = 0; i < 5; i++) {
+      if (!v('bn' + i) && !v('bi' + i)) continue;
+      const id = uuid(v('bi' + i));
+      if (!id) return msg(`O itemId do banco ${i + 1} não parece completo.`);
+      items.push({ id, name: v('bn' + i) || `Banco ${i + 1}` });
+    }
+    if (!items.length) return msg('Preencha pelo menos um banco.');
+    msg(''); btn.disabled = true; btn.textContent = 'Testando…';
+    try {
+      await pluggyAuth({ clientId, secret });
+      if (!d.open) return; // fechou enquanto testava: não guarda nada
+      savePluggy({ clientId, secret, items });
+      d.close('ok');
+    } catch (err: any) { msg(err?.message ?? 'Não consegui conectar.'); btn.disabled = false; btn.textContent = 'Testar e salvar'; }
+  });
+  d.addEventListener('close', async () => {
+    if (d.returnValue === 'ok') { banks = null; openBanks(); }
+    if (d.returnValue === 'forget' && await confirmBox('Apagar deste aparelho os dados de acesso aos bancos? O acesso no Pluggy continua existindo até você cancelar lá.', 'Desconectar', true)) {
+      forgetPluggy(); banks = null; banksErr = ''; banksRun++; toast('Bancos desconectados deste aparelho.');
     }
   });
 }
@@ -910,4 +1016,4 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 start();
 
 // Somente em desenvolvimento local: permite inspecionar a planilha pelo console.
-if (import.meta.env.DEV) (window as any).__app = { get be() { return be; }, grids, years };
+if (import.meta.env.DEV) (window as any).__app = { get be() { return be; }, grids, years, pluggyDialog };

@@ -165,3 +165,9 @@ dialog .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top
 @keyframes spin { to { transform: rotate(360deg); } }
 
 li.bill.sum { font-weight: 700; border-top: 2px solid var(--line); }
+
+/* janela Bancos */
+ul.banks { border: 1px solid var(--line); box-shadow: none; }
+ul.banks .nm small { color: var(--mute); font-size: 12px; font-weight: 500; }
+.bk { grid-template-columns: 1fr 1.4fr; } .bk label { margin: 4px 0; }
+dialog:has(.bk), dialog:has(ul.banks) { max-height: 92vh; overflow-y: auto; }
