@@ -137,8 +137,9 @@ export function graphBackend(f: FileRef): Backend {
       if (color) await api(`${rg(sheet, a)}/format/fill`, { method: 'PATCH', body: JSON.stringify({ color }) });
       else await api(`${rg(sheet, a)}/format/fill/clear`, { method: 'POST', body: '{}' });
     },
+    // columnHidden/rowHidden são do intervalo: em "/format" o Graph responde 200 mas ignora
     async setColumnHidden(sheet, col, hidden) {
-      await api(`${rg(sheet, `${col}:${col}`)}/format`, { method: 'PATCH', body: JSON.stringify({ columnHidden: hidden }) });
+      await api(rg(sheet, `${col}:${col}`), { method: 'PATCH', body: JSON.stringify({ columnHidden: hidden }) });
     },
     async insertRow(sheet, row) {
       await api(`${rg(sheet, `${row}:${row}`)}/insert`, { method: 'POST', body: JSON.stringify({ shift: 'Down' }) });
@@ -153,7 +154,7 @@ export function graphBackend(f: FileRef): Backend {
       await api(rg(sheet, a), { method: 'PATCH', body: JSON.stringify({ numberFormat }) });
     },
     async setRowHidden(sheet, row, hidden) {
-      await api(`${rg(sheet, `${row}:${row}`)}/format`, { method: 'PATCH', body: JSON.stringify({ rowHidden: hidden }) });
+      await api(rg(sheet, `${row}:${row}`), { method: 'PATCH', body: JSON.stringify({ rowHidden: hidden }) });
     },
     async autofit(sheet, a) {
       await api(`${rg(sheet, a)}/format/autofitColumns`, { method: 'POST', body: '{}' });
